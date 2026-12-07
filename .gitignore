@@ -1,0 +1,7 @@
+env/
+build/
+data/
+results/
+results_f64/
+figures/
+__pycache__/

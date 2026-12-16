@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Particle filter comparison: generate ground truth + shared noise, build C++ and Rust
 # variants, run everything on CPU, plot.
-# Sources in src/particle_filter_1d/; writes output/particle_filter_1d/{data,build,
+# Sources in src/pf_1d/; writes output/pf_1d/{data,build,
 # results (float32),results_f64 (float64),figures}.
 # Python env: ./env (override with PY=...). DTYPES="float32 float64" by default.
 # Rust: rustc on PATH or ~/.cargo/bin/rustc (override with RUSTC=...).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-cd "$ROOT/src/particle_filter_1d"
-OUT=$ROOT/output/particle_filter_1d
+cd "$ROOT/src/pf_1d"
+OUT=$ROOT/output/pf_1d
 PY=${PY:-$ROOT/env/bin/python}
 export JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES= PYTHONNOUSERSITE=1
 RUSTC=${RUSTC:-$(command -v rustc || echo "$HOME/.cargo/bin/rustc")}

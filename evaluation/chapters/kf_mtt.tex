@@ -1,4 +1,4 @@
-\chapter{Multi-Target Tracking}
+\chapter{Kalman Filter: Multi-Target Tracking}
 \label{ch:mtt}
 
 \section{Introduction}
@@ -337,7 +337,7 @@ Each Stone Soup experiment is profiled in two ways, both over the steady-state s
     to 3. Its results are reported as shares of the profiled time.
 \end{itemize}
 Both, and the prediction-cache fix below, are in
-\filepath{src/multi_target_tracking/profile_stonesoup.py}.
+\filepath{src/kf_mtt/profile_stonesoup.py}.
 
 \subsection{(a) All pairs}
 
@@ -465,5 +465,5 @@ prediction and distances) rather than faster per-track calls.
 \end{itemize}
 
 \paragraph{Reproducing.}
-\filepath{src/run_multi_target_tracking} in the benchmark repository simulates the scenario, runs
+\filepath{src/run_kf_mtt} in the benchmark repository simulates the scenario, runs
 every implementation and checks the tracks.

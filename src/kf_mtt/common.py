@@ -18,7 +18,7 @@ Tracker (same settings in every implementation):
     variance INIT_VEL_VAR) that are themselves associated by GNN and confirmed after MIN_POINTS
     detections; tracks are deleted when the trace of their covariance exceeds DELETE_COVAR_TRACE.
 
-Files in output/multi_target_tracking/data/ (float64, little-endian, row-major):
+Files in output/kf_mtt/data/ (float64, little-endian, row-major):
     truth.bin       rows [scan, target_id, x, vx, y, vy]
     detections.bin  rows [scan, target_id (-1 = clutter), zx, zy], shuffled within each scan
     meta.json       the parameters below plus counts
@@ -58,7 +58,7 @@ DELETE_COVAR_TRACE = 2.0
 OSPA_C, OSPA_P = 10.0, 1
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "output" / "multi_target_tracking"
+OUT = ROOT / "output" / "kf_mtt"
 DATA = OUT / "data"
 RESULTS = OUT / "results"
 

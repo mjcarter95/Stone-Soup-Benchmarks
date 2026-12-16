@@ -12,7 +12,7 @@ Three modes, run separately because each distorts the others:
 associator (keyword timestamp + larger caches), counts the predictions actually computed, and
 checks the tracks bit for bit against results/rust_<experiment>_tracks.bin if it exists.
 
-Writes output/multi_target_tracking/profile/stonesoup_<experiment>[_cachefix]_<mode>.txt.
+Writes output/kf_mtt/profile/stonesoup_<experiment>[_cachefix]_<mode>.txt.
 Run from this directory with the benchmark env, e.g.
     ../../env/bin/python profile_stonesoup.py --experiment kdtree --mode components
 """

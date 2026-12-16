@@ -64,17 +64,17 @@ Exceptions:
 ```
 
 - `--variant numpy` swaps the three SciPy calls for NumPy, as `stonesoup_numpy` does.
-- Output also goes to `output/particle_filter_1d/profile/<variant>_<mode>.txt`.
+- Output also goes to `output/pf_1d/profile/<variant>_<mode>.txt`.
 
 ## Running
 
 ```
-src/run_particle_filter_1d                    # both precisions
-DTYPES=float64 src/run_particle_filter_1d     # one precision only
-PY=/path/to/python src/run_particle_filter_1d # use a different Python
+src/run_pf_1d                    # both precisions
+DTYPES=float64 src/run_pf_1d     # one precision only
+PY=/path/to/python src/run_pf_1d # use a different Python
 ```
 
-This writes, under `output/particle_filter_1d/`:
+This writes, under `output/pf_1d/`:
 
 | Path | Contents |
 |---|---|

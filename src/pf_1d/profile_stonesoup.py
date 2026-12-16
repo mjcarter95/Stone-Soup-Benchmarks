@@ -9,7 +9,7 @@ Two modes, run separately because each distorts the other:
 
 --variant numpy swaps the three SciPy calls for NumPy, as the stonesoup_numpy benchmark does.
 Runs RUNS filter runs after 5 warm-up runs. Always float64 (Stone Soup's precision).
-Writes output/particle_filter_1d/profile/<variant>_<mode>.txt.
+Writes output/pf_1d/profile/<variant>_<mode>.txt.
 Run from this directory with the benchmark env, e.g.
     ../../env/bin/python profile_stonesoup.py --variant stonesoup --mode components
 """
@@ -124,7 +124,7 @@ def print_profile(profiler, runs, top=25):
 
     def name(key):
         path, line, func = key
-        path = path.split("site-packages/")[-1].split("particle_filter_1d/")[-1]
+        path = path.split("site-packages/")[-1].split("pf_1d/")[-1]
         return f"{path}:{line}({func})" if line else func
 
     for title, idx in (("own time", 2), ("cumulative time", 3)):

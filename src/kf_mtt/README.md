@@ -1,4 +1,4 @@
-# Multi-target tracking comparison
+# Kalman filter: multi-target tracking comparison
 
 Wall time per scan of a global nearest neighbour (GNN) multi-target tracker on a scenario with about 1,000 targets.
 Three experiments differ only in how each track finds its candidate detections and how the assignment is solved.
@@ -21,7 +21,7 @@ The area of the region and the clutter rate both grow in proportion to the numbe
 so targets and clutter are equally dense whatever the number of targets.
 Each track then has about the same number of detections near it, and only the number of tracks grows.
 
-Files in `output/multi_target_tracking/data/` (float64, little-endian, row-major, so C++/Rust can read them directly):
+Files in `output/kf_mtt/data/` (float64, little-endian, row-major, so C++/Rust can read them directly):
 
 | File | Rows |
 |---|---|
@@ -150,19 +150,19 @@ Mean time per scan by stage, scans 10–29 (columns of `<name>_scans.csv`; `comp
 - `--cache-fix`: applies the prediction-cache fix at run time and checks the tracks against `rust_<experiment>`.
 - Every mode prints the Kalman predictions actually computed per scan (3,423 stock, 1,712 with the fix, for (b)).
 - cProfile of `all_pairs` defaults to scans 10–11 (about 50 s per scan profiled).
-- Output also goes to `output/multi_target_tracking/profile/stonesoup_<experiment>[_cachefix]_<mode>.txt`.
+- Output also goes to `output/kf_mtt/profile/stonesoup_<experiment>[_cachefix]_<mode>.txt`.
 
 ## Running
 
 ```
-src/run_multi_target_tracking                       # every implementation
-STONESOUP=kdtree src/run_multi_target_tracking      # skip stonesoup_all_pairs (~10 min)
+src/run_kf_mtt                       # every implementation
+STONESOUP=kdtree src/run_kf_mtt      # skip stonesoup_all_pairs (~10 min)
 # another Stone Soup version: run mtt_stonesoup.py with its env (or PYTHONPATH) and a label, e.g.
 PYTHONPATH=<Stone-Soup checkout> <env>/bin/python mtt_stonesoup.py --experiment kdtree --label mybranch
-MTT_SEED=7 src/run_multi_target_tracking            # another scenario
+MTT_SEED=7 src/run_kf_mtt            # another scenario
 ```
 
-This writes, under `output/multi_target_tracking/`:
+This writes, under `output/kf_mtt/`:
 
 | Path | Contents |
 |---|---|

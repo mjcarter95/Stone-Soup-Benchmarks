@@ -240,7 +240,7 @@ Stone Soup is profiled in two ways, over 50 runs after 5 warm-up runs:
   \item \emph{cProfile}, which slows the code by a factor of about 1.8; its results are reported
     as shares of the profiled time.
 \end{itemize}
-Both are in \filepath{src/particle_filter_1d/profile_stonesoup.py}.
+Both are in \filepath{src/pf_1d/profile_stonesoup.py}.
 
 \begin{table}[H]
   \centering
@@ -310,5 +310,5 @@ remove most of it, without changing any interface.
 \end{itemize}
 
 \paragraph{Reproducing.}
-\filepath{src/run_particle_filter_1d} in the benchmark repository generates the data, builds and
+\filepath{src/run_pf_1d} in the benchmark repository generates the data, builds and
 runs every implementation in both precisions, and plots the results.

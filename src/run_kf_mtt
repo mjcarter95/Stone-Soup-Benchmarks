@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Multi-target tracking comparison: simulate the ~1,000-target scenario, run every implementation
-# of every experiment, compare. Experiments (see src/multi_target_tracking/README.md):
+# of every experiment, compare. Experiments (see src/kf_mtt/README.md):
 #   (a) all_pairs  every track scored against every detection     stonesoup_all_pairs, rust_all_pairs
 #   (b) kdtree     k-d tree filter on the detections              stonesoup_kdtree,    rust_kdtree
 #   (c) optimised  grid filter + per-component assignment         rust_optimised
-# Sources in src/multi_target_tracking/; writes output/multi_target_tracking/{data,build,results}.
+# Sources in src/kf_mtt/; writes output/kf_mtt/{data,build,results}.
 # Python env: ./env (override with PY=...). Rust: rustc on PATH or ~/.cargo/bin/rustc (RUSTC=...).
 # STONESOUP="all_pairs kdtree" by default; stonesoup all_pairs takes ~10 min.
 # MTT_SEED=... simulates a different scenario (default 1984).
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-cd "$ROOT/src/multi_target_tracking"
-OUT=$ROOT/output/multi_target_tracking
+cd "$ROOT/src/kf_mtt"
+OUT=$ROOT/output/kf_mtt
 PY=${PY:-$ROOT/env/bin/python}
 RUSTC=${RUSTC:-$(command -v rustc || echo "$HOME/.cargo/bin/rustc")}
 export PYTHONNOUSERSITE=1

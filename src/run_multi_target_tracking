@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Multi-target tracking comparison: simulate the ~1,000-target scenario, run every implementation
+# of every experiment, compare. Experiments (see src/multi_target_tracking/README.md):
+#   (a) all_pairs  every track scored against every detection     stonesoup_all_pairs, rust_all_pairs
+#   (b) kdtree     k-d tree filter on the detections              stonesoup_kdtree,    rust_kdtree
+#   (c) optimised  grid filter + per-component assignment         rust_optimised
+# Sources in src/multi_target_tracking/; writes output/multi_target_tracking/{data,build,results}.
+# Python env: ./env (override with PY=...). Rust: rustc on PATH or ~/.cargo/bin/rustc (RUSTC=...).
+# STONESOUP="all_pairs kdtree" by default; stonesoup all_pairs takes ~10 min.
+# MTT_SEED=... simulates a different scenario (default 1984).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT/src/multi_target_tracking"
+OUT=$ROOT/output/multi_target_tracking
+PY=${PY:-$ROOT/env/bin/python}
+RUSTC=${RUSTC:-$(command -v rustc || echo "$HOME/.cargo/bin/rustc")}
+export PYTHONNOUSERSITE=1
+mkdir -p "$OUT/build"
+rm -f "$OUT"/results/*_scans.csv "$OUT"/results/*_tracks.bin
+$PY generate.py
+"$RUSTC" --edition 2021 -C opt-level=3 -C target-cpu=native -o "$OUT/build/mtt_rust" mtt.rs
+for experiment in all_pairs kdtree optimised; do
+    "$OUT/build/mtt_rust" "$OUT/data" "$OUT/results" "$experiment"
+done
+for experiment in ${STONESOUP:-all_pairs kdtree}; do
+    $PY mtt_stonesoup.py --experiment "$experiment"
+done
+REF=stonesoup_all_pairs
+case " ${STONESOUP:-all_pairs} " in *" all_pairs "*) ;; *) REF=stonesoup_kdtree ;; esac
+$PY compare.py --reference "$REF"

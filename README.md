@@ -7,6 +7,7 @@ and writes everything it produces to `output/<comparison>/` (gitignored).
 | Comparison | Sources | Run | What is compared |
 |---|---|---|---|
 | Particle filter (fresh) | [`src/particle_filter_fresh/`](src/particle_filter_fresh/README.md) | `src/run_particle_filter_fresh` | one bootstrap PF on a 1D linear Gaussian model: NumPy, SciPy, Numba, JAX, C++, Rust, Stone Soup |
+| Multi-target tracking | [`src/multi_target_tracking/`](src/multi_target_tracking/README.md) | `src/run_multi_target_tracking` | GNN tracker on a ~1,000-target scenario; experiments (a) all pairs, (b) k-d tree filter (Stone Soup and Rust each), (c) optimised (Rust); all bitwise identical |
 
 ## Setup
 

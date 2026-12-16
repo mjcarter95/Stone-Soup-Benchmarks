@@ -15,10 +15,12 @@ The conda env lives in `./env` (Python 3.12):
 
 ```
 conda create -p ./env python=3.12
-env/bin/python -m pip install numpy scipy numba jax matplotlib stonesoup
+env/bin/python -m pip install numpy scipy numba jax matplotlib
+env/bin/python -m pip install "stonesoup @ git+https://github.com/dstl/Stone-Soup.git@b91d00e8518c27ee8daf6fc7607864e2b6d44e3a"
 ```
 
-JAX is the CPU-only build and Stone Soup is the PyPI release.
+JAX is the CPU-only build.
+Stone Soup is the development version, `main` at commit `b91d00e` (2026-12-14, `1.9.2.dev244`); the results were produced with it.
 The particle filter's C++ variants also need a system `g++`.
 Its Rust variants need a recent stable `rustc` with the `algebraic_*` float ops (tested with 1.100.1), installed with rustup:
 

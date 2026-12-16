@@ -7,8 +7,9 @@ Scenario (generate.py, plain NumPy so any implementation can read it):
     Births: position N(0, (SIDE/6)^2), velocity N(0, BIRTH_VEL_VAR).
     Each live target is detected with probability PD: z = [x, y] + N(0, R).
     Clutter: Poisson(CLUTTER_RATE) points uniform over the SIDE x SIDE square.
-Density is that of the earlier 33-target workload (33 targets, 20 clutter points in 120 x 120);
-only the area is scaled up, so detections per scan are about 1.5 N_TARGETS.
+The region's area (SIDE**2) and CLUTTER_RATE both grow in proportion to N_TARGETS, so target and
+clutter densities stay fixed: each track has about the same number of nearby detections whatever
+N_TARGETS is. Detections per scan are about 1.5 N_TARGETS.
 
 Tracker (same settings in every implementation):
     Kalman filter on the CV model, linear position measurement;
@@ -95,22 +96,31 @@ def ospa(X, Y, c=OSPA_C, p=OSPA_P):
 
 
 TRACK_COLS = 22   # scan, track_id, mean (4), covariance (16, row-major)
+# Per-scan stage times (seconds), exclusive of each other; "other" = time_s minus their sum.
+#   scoring     prediction, candidate search (k-d tree / grid) and Mahalanobis distances
+#   assignment  GNN assignment, given the scored candidates
+#   update      Kalman updates
+#   delete      covariance deletion test
+STAGES = ("scoring", "assignment", "update", "delete")
+SCAN_COLS = ("scan", "time_s", "n_detections", "n_confirmed", "n_tentative") + tuple(f"{s}_s" for s in STAGES)
 
 
 def save(name, scans, tracks):
     """Write results/<name>_scans.csv (per-scan time and counts) and results/<name>_tracks.bin.
 
-    scans:  list of dicts with keys scan, time_s, n_detections, n_confirmed, n_tentative
+    scans:  list of dicts with keys SCAN_COLS (stage times summed over the main tracker and the
+            initiator)
     tracks: (k, TRACK_COLS) float64 rows [scan, track_id, x, vx, y, vy, P (16)] of the
             confirmed tracks after each scan, written as raw little-endian float64
     Every implementation writes these two files; compare.py scores and checks them.
     """
     RESULTS.mkdir(parents=True, exist_ok=True)
-    cols = ["scan", "time_s", "n_detections", "n_confirmed", "n_tentative"]
-    np.savetxt(RESULTS / f"{name}_scans.csv", np.array([[s[c] for c in cols] for s in scans]),
-               delimiter=",", header=",".join(cols), comments="", fmt="%.9g")
+    np.savetxt(RESULTS / f"{name}_scans.csv", np.array([[s[c] for c in SCAN_COLS] for s in scans]),
+               delimiter=",", header=",".join(SCAN_COLS), comments="", fmt="%.9g")
     np.asarray(tracks, dtype="<f8").reshape(-1, TRACK_COLS).tofile(RESULTS / f"{name}_tracks.bin")
     t = np.array([s["time_s"] for s in scans[WARMUP_SCANS:]])
+    if len(t) == 0:
+        return
     print(f"{name}: steady-state (scans {WARMUP_SCANS}-{len(scans) - 1}) median {np.median(t):.4g} s/scan "
           f"(IQR {np.percentile(t, 25):.4g}-{np.percentile(t, 75):.4g}), "
           f"total {sum(s['time_s'] for s in scans):.4g} s")

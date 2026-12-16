@@ -11,12 +11,15 @@ Generated once by `generate.py` with plain NumPy (parameters in `common.py`):
 - 2D nearly-constant-velocity targets, state `[x, vx, y, vy]`, time step 1, diffusion q = 0.005.
 - 1,000 targets at scan 0. Each then dies with probability 0.02 per scan and Poisson(20) are born per scan,
   so 1,000–1,035 are alive at any time.
+- Births: position normal about the centre (standard deviation 110 per axis), velocity normal (standard deviation 0.5).
 - Detection probability 0.9, position measurement noise variance 0.25 per axis.
-- Clutter: Poisson(606) points per scan, uniform over a 661 × 661 square.
+- Clutter: Poisson(606) points per scan, uniform over the 661 × 661 region centred on the origin.
 - 30 scans; about 1,520 detections per scan, 40% of them clutter.
 - `MTT_SEED=<int>` (default 1984) simulates a different realisation.
 
-Target and clutter densities match the earlier 33-target workload (120 × 120 square, 20 clutter points); only the area is larger.
+The area of the region and the clutter rate both grow in proportion to the number of targets (`N_TARGETS` in `common.py`),
+so targets and clutter are equally dense whatever the number of targets.
+Each track then has about the same number of detections near it, and only the number of tracks grows.
 
 Files in `output/multi_target_tracking/data/` (float64, little-endian, row-major, so C++/Rust can read them directly):
 
@@ -80,7 +83,7 @@ Each recipe was found by checking candidate operation orders against NumPy, with
 | Step | Stone Soup | Rust |
 |---|---|---|
 | Predict | `F @ x`, `F @ P @ F.T + Q`, plus a zero control term | with dt = 1 every product is by 0 or 1, so each entry is one rounded sum; then `+ Q`, then `+ 0.0` |
-| `inv(S)` | `np.linalg.inv` → OpenBLAS `dgesv` | LU with partial pivoting: `l = c·(1/a)`, `u = d − l·b` (no FMA), back substitution multiplying by the diagonal's reciprocals |
+| `S⁻¹` (gain) | `np.linalg.pinv` (SVD) | LU with partial pivoting: `l = c·(1/a)`, `u = d − l·b` (no FMA), back substitution multiplying by the diagonal's reciprocals; equal to `pinv` for diagonal S |
 | Gain, posterior covariance | `@` of matrices (`dgemm`, inner dimension 2) | `fma(a1, b1, a0·b0)` |
 | Posterior mean | `K @ innovation` (`dgemv`) | `fma(a0, b0, a1·b1)` |
 | Mahalanobis distance | `pinv(S)` (SVD) and `einsum` | with diagonal S: `sqrt((dx·(1/S00))·dx + (dy·(1/S11))·dy)` |
@@ -89,7 +92,7 @@ Each recipe was found by checking candidate operation orders against NumPy, with
 
 Limits:
 - S is always diagonal here, because the x and y blocks of the CV model never couple.
-  For a non-diagonal S, `mtt.rs` uses the LU inverse for the distance, which may differ from `pinv` in the last bit.
+  For a non-diagonal S, `mtt.rs` uses the LU inverse for the gain and distance, which may differ from `pinv` in the last bit.
 - The predict recipe assumes dt = 1; `mtt.rs` refuses other values.
 - The recipes depend on the BLAS kernels. A different NumPy/OpenBLAS build or CPU family may round differently; rerun `compare.py` to check.
 - Exact distances give exactly the same assignment problem; see Experiments for (c).
@@ -103,35 +106,42 @@ Steady-state figures use scans 10–29; earlier scans are track start-up.
 
 ## Results
 
-Stone Soup 1.9.1 (PyPI) and Rust 1.100.1, single process, i7-12700KF, 2026-12-16.
+Stone Soup `main` (dstl/Stone-Soup commit `b91d00e8518c27ee8daf6fc7607864e2b6d44e3a`, 2026-12-14, `1.9.2.dev244`)
+and Rust 1.100.1, single process, i7-12700KF, 2026-12-16.
 Every implementation: mean OSPA 1.293, 1,054 confirmed tracks (truth ≈ 1,015), tracks bitwise identical to `stonesoup_all_pairs`.
 
 | Experiment | Implementation | Median per scan (scans 10–29) | IQR | Whole run (30 scans) |
 |---|---|---|---|---|
-| (a) all pairs | `stonesoup_all_pairs` | 18.3 s | 18.0–18.6 s | 527 s |
-| (a) all pairs | `rust_all_pairs` | 8.5 ms | 8.4–8.7 ms | 0.25 s |
-| (b) k-d tree filter | `stonesoup_kdtree` | 1.13 s | 1.11–1.16 s | 32.6 s |
-| (b) k-d tree filter | `rust_kdtree` | 4.5 ms | 4.2–5.1 ms | 0.14 s |
-| (c) optimised | `rust_optimised` | 0.26 ms | 0.26–0.34 ms | 9.4 ms |
+| (a) all pairs | `stonesoup_all_pairs` | 18.5 s | 18.3–19.0 s | 536 s |
+| (a) all pairs | `rust_all_pairs` | 8.3 ms | 8.0–8.4 ms | 0.25 s |
+| (b) k-d tree filter | `stonesoup_kdtree` | 0.56 s | 0.55–0.60 s | 16.2 s |
+| (b) k-d tree filter | `rust_kdtree` | 4.3 ms | 4.2–4.4 ms | 0.13 s |
+| (c) optimised | `rust_optimised` | 0.26 ms | 0.26–0.26 ms | 8.0 ms |
 
-- Same experiment, Rust vs Stone Soup: about 2,100× for (a) and 250× for (b).
-- Within Rust, time per scan over all 30 scans, split by stage:
+- Same experiment, Rust vs Stone Soup: about 2,200× for (a), 130× for (b).
+- Stone Soup (b) vs (a): 33×. Rust (c) vs Stone Soup (b): about 2,100×.
 
-| | Scoring and filtering | Assignment | Kalman updates |
-|---|---|---|---|
-| `rust_all_pairs` | 4.3 ms | 4.1 ms | 0.02 ms |
-| `rust_kdtree` | 0.27 ms | 4.0 ms | 0.02 ms |
-| `rust_optimised` | 0.21 ms | 0.06 ms | 0.03 ms |
+Mean time per scan by stage, scans 10–29 (columns of `<name>_scans.csv`; `compare.py` prints this table):
 
-  The k-d tree filter is nearly as fast as the grid. Once candidates are filtered, the full assignment matrix
-  (about 1,000 rows × 2,500 columns for the confirmed tracks) dominates.
-  Most of (c)'s gain over (b) comes from solving the assignment per component.
+| Implementation | Scoring | Assignment | Updates | Deletion | Other | Total |
+|---|---|---|---|---|---|---|
+| `stonesoup_all_pairs` | 18.52 s | 12 ms | 38 ms | 6.6 ms | 53 ms | 18.63 s |
+| `stonesoup_kdtree` | 0.46 s | 12 ms | 44 ms | 6.9 ms | 53 ms | 0.57 s |
+| `rust_all_pairs` | 4.25 ms | 3.95 ms | 0.017 ms | 0.003 ms | 0.020 ms | 8.25 ms |
+| `rust_kdtree` | 0.27 ms | 4.00 ms | 0.018 ms | 0.003 ms | 0.020 ms | 4.31 ms |
+| `rust_optimised` | 0.19 ms | 0.036 ms | 0.015 ms | 0.003 ms | 0.019 ms | 0.26 ms |
+
+- Scoring = Kalman prediction, candidate search and Mahalanobis distances; other = scan time minus the stages (starting tentative tracks, bookkeeping).
+- Stone Soup (b), finer timers in a separate run: Kalman prediction 0.24 s (≈ 0.14 ms per track, ~1,700 tracks), measurement prediction 0.10 s, hypotheses 0.08 s, updates 45 ms (≈ 49 µs each), assignment 11 ms (SciPy solver 6 ms).
+- Rust (a)/(b): the full assignment matrix dominates once candidates are filtered; (c)'s per-component assignment removes it.
 
 ## Running
 
 ```
 src/run_multi_target_tracking                       # every implementation
 STONESOUP=kdtree src/run_multi_target_tracking      # skip stonesoup_all_pairs (~10 min)
+# another Stone Soup version: run mtt_stonesoup.py with its env (or PYTHONPATH) and a label, e.g.
+PYTHONPATH=<Stone-Soup checkout> <env>/bin/python mtt_stonesoup.py --experiment kdtree --label mybranch
 MTT_SEED=7 src/run_multi_target_tracking            # another scenario
 ```
 
@@ -141,7 +151,7 @@ This writes, under `output/multi_target_tracking/`:
 |---|---|
 | `data/` | scenario files (see above) |
 | `build/mtt_rust` | Rust binary |
-| `results/<name>_scans.csv` | per scan: time, detections, confirmed and tentative tracks |
+| `results/<name>_scans.csv` | per scan: time, detections, confirmed and tentative tracks, time by stage |
 | `results/<name>_tracks.bin` | confirmed tracks after each scan, float64 rows `[scan, track_id, mean (4), covariance (16)]` |
 
 `compare.py` computes OSPA (c = 10, p = 1) against the truth and checks each implementation's tracks bit for bit against `stonesoup_all_pairs`.

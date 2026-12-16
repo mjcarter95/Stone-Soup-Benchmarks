@@ -1,5 +1,5 @@
 // GNN multi-target tracker, the same algorithm as mtt_stonesoup.py, written to reproduce
-// Stone Soup 1.9.1 (NumPy + OpenBLAS) bit for bit.
+// Stone Soup main (dstl b91d00e; NumPy + OpenBLAS) bit for bit.
 // Plain rustc, no crates:  rustc --edition 2021 -C opt-level=3 -C target-cpu=native mtt.rs
 // Usage: mtt <data_dir> <results_dir> all_pairs|kdtree|optimised   -> results/rust_<experiment>_*
 //
@@ -17,7 +17,7 @@
 // Bitwise reproduction (see README.md):
 //   * Predict: with dt = 1 every product in F P F^T and F x is by 0 or 1, so each entry is one
 //     correctly rounded sum; then + Q, then + 0.0 (Stone Soup adds a zero control term).
-//   * inv(S) follows OpenBLAS dgesv (getf2 + getrs): pivot if |S10| > |S00|,
+//   * S^-1 (Stone Soup: pinv) follows OpenBLAS dgesv (getf2 + getrs), equal to pinv for diagonal S: pivot if |S10| > |S00|,
 //     l = S10 * (1/S00), u = S11 - l*S01, back substitution by reciprocals of the diagonal.
 //   * Matrix @ matrix (dgemm, inner dimension 2): fma(a1, b1, a0*b0).
 //     Matrix @ vector (dgemv): fma(a0, b0, a1*b1).
@@ -56,6 +56,16 @@ fn meta_value(meta: &str, key: &str) -> f64 {
 fn read_f64(path: &str) -> Vec<f64> {
     let b = fs::read(path).unwrap_or_else(|e| panic!("{}: {}", path, e));
     b.chunks_exact(8).map(|c| f64::from_le_bytes(c.try_into().unwrap())).collect()
+}
+
+/// Per-scan stage times in seconds (as common.STAGES in Python): scoring = prediction, candidate
+/// search and distances; assignment; Kalman updates; deletion test.
+#[derive(Default)]
+struct Stages {
+    scoring: f64,
+    assignment: f64,
+    update: f64,
+    delete: f64,
 }
 
 #[derive(Clone)]
@@ -517,7 +527,8 @@ fn assign_global(nt: usize, nd: usize, avail: &[u32], pair_start: &[usize], pair
 /// Predict every track, gate, assign by GNN and update. Detections usable: `avail` (indices).
 /// Returns, per track, the detection it was updated with (u32::MAX = missed).
 fn associate_update(tracks: &mut [Track], dets: &[[f64; 2]], avail: &[u32], prm: &Params, qm: &[f64; 16],
-                    mode: Mode) -> Vec<u32> {
+                    mode: Mode, st: &mut Stages) -> Vec<u32> {
+    let t_scoring = Instant::now();
     const MISSED: u32 = u32::MAX;
     let nt = tracks.len();
     let grid = if mode == Mode::Optimised { Some(Grid::new(dets, avail, 4.0)) } else { None };
@@ -561,10 +572,14 @@ fn associate_update(tracks: &mut [Track], dets: &[[f64; 2]], avail: &[u32], prm:
         preds.push((xp, pp, s));
     }
 
+    st.scoring += t_scoring.elapsed().as_secs_f64();
+    let t_assign = Instant::now();
     let assoc = match mode {
         Mode::Optimised => assign_components(nt, dets.len(), &pair_start, &pair_det, &pair_dist, prm.gate),
         _ => assign_global(nt, dets.len(), avail, &pair_start, &pair_det, &pair_dist, prm.gate),
     };
+    st.assignment += t_assign.elapsed().as_secs_f64();
+    let t_update = Instant::now();
     for (t, tr) in tracks.iter_mut().enumerate() {
         let (xp, pp, s) = &preds[t];
         if assoc[t] == MISSED {
@@ -577,6 +592,7 @@ fn associate_update(tracks: &mut [Track], dets: &[[f64; 2]], avail: &[u32], prm:
             tr.n_updates += 1;
         }
     }
+    st.update += t_update.elapsed().as_secs_f64();
     assoc
 }
 
@@ -632,23 +648,26 @@ fn main() {
     let mut scan_rows = Vec::new();
     let mut track_rows: Vec<f64> = Vec::new();
     for (k, dets) in scans.iter().enumerate() {
+        let mut st = Stages::default();
         let t0 = Instant::now();
         let all: Vec<u32> = (0..dets.len() as u32).collect();
         // Main tracker
         let mut used = vec![false; dets.len()];
         if !confirmed.is_empty() {
-            for d in associate_update(&mut confirmed, dets, &all, &prm, &qm, mode) {
+            for d in associate_update(&mut confirmed, dets, &all, &prm, &qm, mode, &mut st) {
                 if d != u32::MAX {
                     used[d as usize] = true;
                 }
             }
         }
+        let t_delete = Instant::now();
         confirmed.retain(|t| !(trace(&t.p) > prm.delete_trace));
+        st.delete += t_delete.elapsed().as_secs_f64();
         // Initiator
         let rest: Vec<u32> = all.iter().copied().filter(|&d| !used[d as usize]).collect();
         let mut used2 = vec![false; dets.len()];
         if !holding.is_empty() {
-            for d in associate_update(&mut holding, dets, &rest, &prm, &qm, mode) {
+            for d in associate_update(&mut holding, dets, &rest, &prm, &qm, mode, &mut st) {
                 if d != u32::MAX {
                     used2[d as usize] = true;
                 }
@@ -662,7 +681,9 @@ fn main() {
                 }
             }
             holding = keep;
+            let t_delete = Instant::now();
             holding.retain(|t| !(trace(&t.p) > prm.delete_trace));
+            st.delete += t_delete.elapsed().as_secs_f64();
         }
         for &d in &rest {
             if !used2[d as usize] {
@@ -677,7 +698,8 @@ fn main() {
             }
         }
         let dt = t0.elapsed().as_secs_f64();
-        scan_rows.push(format!("{},{:.9e},{},{},{}", k, dt, dets.len(), confirmed.len(), holding.len()));
+        scan_rows.push(format!("{},{:.9e},{},{},{},{:.9e},{:.9e},{:.9e},{:.9e}", k, dt, dets.len(), confirmed.len(),
+                               holding.len(), st.scoring, st.assignment, st.update, st.delete));
         for t in &confirmed {
             track_rows.push(k as f64);
             track_rows.push(t.id as f64);
@@ -689,7 +711,7 @@ fn main() {
     }
     fs::create_dir_all(out).unwrap();
     let mut f = fs::File::create(format!("{}/{}_scans.csv", out, name)).unwrap();
-    writeln!(f, "scan,time_s,n_detections,n_confirmed,n_tentative").unwrap();
+    writeln!(f, "scan,time_s,n_detections,n_confirmed,n_tentative,scoring_s,assignment_s,update_s,delete_s").unwrap();
     for r in &scan_rows {
         writeln!(f, "{}", r).unwrap();
     }

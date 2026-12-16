@@ -15,7 +15,9 @@ Experiments (--experiment; see README.md, "Experiments"):
                    max(diag S) >= R), so the associations are the same as all_pairs.
 The chosen associator is used for both the main tracker and the initiator.
 
-Each scan is timed from detections in (Detection objects already built) to tracks out.
+Each scan is timed from detections in (Detection objects already built) to tracks out, and split
+into the stages of common.STAGES by wrapping associate, generate_hypotheses, update and
+delete_tracks.
 Writes results/stonesoup_<experiment>_scans.csv and _tracks.bin (see common.save).
 """
 import argparse
@@ -38,14 +40,41 @@ from stonesoup.types.detection import Detection
 from stonesoup.types.state import GaussianState
 from stonesoup.updater.kalman import KalmanUpdater
 
-from common import (DELETE_COVAR_TRACE, DT, GATE, INIT_VEL_VAR, MIN_POINTS, Q_CV, R, TRACK_COLS,
+from common import (DELETE_COVAR_TRACE, DT, GATE, INIT_VEL_VAR, MIN_POINTS, Q_CV, R, STAGES, TRACK_COLS,
                     load_scenario, save)
 
 EXPERIMENTS = ("all_pairs", "kdtree")
 START = datetime(2026, 1, 1)
 
 
-def build(experiment):
+class StageTimer:
+    """Exclusive wall time per stage: a stage's time excludes the timed stages it calls."""
+
+    def __init__(self):
+        self.total = dict.fromkeys(STAGES, 0.0)
+        self.stack = []   # [stage, start, time in nested timed stages]
+
+    def wrap(self, obj, method, stage):
+        fn = getattr(obj, method)
+
+        def timed(*args, **kwargs):
+            self.stack.append([stage, time.perf_counter(), 0.0])
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                _, t0, nested = self.stack.pop()
+                dt = time.perf_counter() - t0
+                self.total[stage] += dt - nested
+                if self.stack:
+                    self.stack[-1][2] += dt
+        object.__setattr__(obj, method, timed)
+
+    def take(self):
+        out, self.total = self.total, dict.fromkeys(STAGES, 0.0)
+        return out
+
+
+def build(experiment, timer=None):
     transition = CombinedLinearGaussianTransitionModel([ConstantVelocity(Q_CV), ConstantVelocity(Q_CV)])
     measurement = LinearGaussian(ndim_state=4, mapping=(0, 2), noise_covar=np.diag([R, R]))
     predictor = KalmanPredictor(transition)
@@ -65,6 +94,13 @@ def build(experiment):
         updater=updater, min_points=MIN_POINTS)
     tracker = MultiTargetTracker(initiator=initiator, deleter=deleter, detector=None,
                                  data_associator=associator(), updater=updater)
+    if timer is not None:
+        # A few calls per scan, plus one per Kalman update: negligible overhead.
+        for assoc in (tracker.data_associator, initiator.data_associator):
+            timer.wrap(assoc, "associate", "assignment")
+            timer.wrap(assoc, "generate_hypotheses", "scoring")
+        timer.wrap(updater, "update", "update")
+        timer.wrap(deleter, "delete_tracks", "delete")
     return tracker, measurement
 
 
@@ -72,12 +108,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--experiment", choices=EXPERIMENTS, default="kdtree")
     ap.add_argument("--scans", type=int, default=None, help="only the first SCANS scans (testing)")
+    ap.add_argument("--label", default=None,
+                    help="suffix for the result name, e.g. a Stone Soup version: stonesoup_<experiment>_<label>")
     args = ap.parse_args(argv)
 
     _, dets, meta = load_scenario()
     num_scans = meta["NUM_SCANS"] if args.scans is None else min(args.scans, meta["NUM_SCANS"])
-    name = f"stonesoup_{args.experiment}"
-    tracker, measurement = build(args.experiment)
+    name = f"stonesoup_{args.experiment}" + (f"_{args.label}" if args.label else "")
+    timer = StageTimer()
+    tracker, measurement = build(args.experiment, timer)
 
     # Build every Detection up front so object construction is not timed.
     scans = []
@@ -93,13 +132,15 @@ def main(argv=None):
         t0 = time.perf_counter()
         _, tracks = next(tracker)
         dt = time.perf_counter() - t0
+        stages = timer.take()
 
         for tr in tracks:
             rows_out.append([k, track_ids.setdefault(tr.id, len(track_ids)),
                              *np.ravel(tr.state_vector), *np.ravel(tr.covar)])
         scan_stats.append({"scan": k, "time_s": dt, "n_detections": len(scans[k][1]),
                            "n_confirmed": len(tracks),
-                           "n_tentative": len(tracker.initiator.holding_tracks)})
+                           "n_tentative": len(tracker.initiator.holding_tracks),
+                           **{f"{st}_s": v for st, v in stages.items()}})
         s = scan_stats[-1]
         print(f"  {name} scan {k:3d}: {dt:8.3f} s  dets {s['n_detections']:5d}  "
               f"confirmed {s['n_confirmed']:5d}  tentative {s['n_tentative']:5d}", flush=True)

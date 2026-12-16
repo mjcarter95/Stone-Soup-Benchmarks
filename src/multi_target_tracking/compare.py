@@ -4,6 +4,7 @@ For each results/<name>_scans.csv + <name>_tracks.bin:
   * steady-state time per scan (scans WARMUP_SCANS onwards);
   * OSPA (c = OSPA_C, p = OSPA_P) of confirmed-track positions against the truth, mean over
     the steady-state scans, and the mean number of confirmed tracks;
+  * mean time per scan by stage (common.STAGES, plus "other" = the rest);
   * the tracks against --reference: per scan, the confirmed-track rows (mean and covariance,
     track id dropped since ids differ between implementations) are sorted and compared bit for
     bit. If they are not identical, the largest absolute difference is shown instead.
@@ -13,7 +14,7 @@ import argparse
 
 import numpy as np
 
-from common import RESULTS, TRACK_COLS, WARMUP_SCANS, load_scenario, ospa
+from common import RESULTS, SCAN_COLS, STAGES, TRACK_COLS, WARMUP_SCANS, load_scenario, ospa
 
 
 def load(name):
@@ -58,6 +59,16 @@ def main(argv=None):
              for k in range(WARMUP_SCANS, num_scans)]
         c = "-" if ref is None or n == args.reference else check(ref[1], t, num_scans)
         print(f"{n:>20s} {med:14.4g} {q1:9.4g}-{q3:<9.4g} {np.mean(o):6.3f} {st[:, 3].mean():9.0f}   {c}")
+
+    # Stage split: mean seconds per scan over the steady-state scans; other = total - stages.
+    cols = [SCAN_COLS.index(f"{st}_s") for st in STAGES]
+    print(f"\nmean time per scan by stage (scans {WARMUP_SCANS}-{num_scans - 1}), seconds")
+    print(f"{'implementation':>20s}" + "".join(f"{h:>12s}" for h in (*STAGES, "other", "total")))
+    for n, (s, _) in data.items():
+        st = s[WARMUP_SCANS:]
+        parts = st[:, cols].mean(axis=0)
+        total = st[:, 1].mean()
+        print(f"{n:>20s}" + "".join(f"{v:12.4g}" for v in (*parts, total - parts.sum(), total)))
 
 
 if __name__ == "__main__":

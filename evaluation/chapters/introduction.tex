@@ -1,0 +1,16 @@
+\chapter*{Introduction}
+\addcontentsline{toc}{chapter}{Introduction}
+
+Stone Soup is an open-source Python framework for target tracking and state estimation.
+It was built for modularity: a tracker is assembled from interchangeable components
+(predictors, updaters, hypothesisers, data associators, initiators and deleters),
+possibly at the expense of performance.
+
+This document evaluates the performance of several tracking algorithms built from Stone Soup
+components. It compares each with optimised implementations of the same algorithm written in other
+languages and frameworks, such as Python with Numba, Python with JAX, C/C++ and Rust.
+
+Each chapter is a standalone comparison with the same structure: introduction, experiments,
+results and conclusions.
+All implementations within a chapter read the same input data and are checked against each other,
+so each timing difference comes from how an algorithm is implemented, not from what it computes.

@@ -38,7 +38,7 @@ Each track then has about the same number of detections near it, and only the nu
 grows.
 For \num{1000} targets the region is $661 \times 661$, with 606 clutter detections per scan.
 
-\begin{table}[ht]
+\begin{table}[H]
   \centering
   \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
     \toprule
@@ -99,7 +99,7 @@ problem.
 Experiment (c) splits that problem into independent parts, which gives the same optimum unless
 two assignments tie exactly.
 
-\begin{table}[ht]
+\begin{table}[H]
   \centering
   \small
   \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.7cm}
@@ -132,10 +132,7 @@ two assignments tie exactly.
 \subsection{Implementations}
 
 \paragraph{Stone Soup.}
-Stock components from the development version of Stone Soup: the \code{main} branch of
-\url{https://github.com/dstl/Stone-Soup}, installed at commit
-\code{b91d00e8518c27ee8daf6fc7607864e2b6d44e3a} (14 December 2026, version
-\code{1.9.2.dev244}).
+Stock components of Stone Soup (the version given in the Introduction).
 The components are: \code{KalmanPredictor}, \code{KalmanUpdater},
 \code{DistanceHypothesiser} with the \code{Mahalanobis} measure, \code{GNNWith2DAssignment} for
 (a) or \code{DetectionKDTreeGNN2D} for (b), \code{MultiMeasurementInitiator},
@@ -153,6 +150,10 @@ augmenting path method used by SciPy's \code{linear\_sum\_assignment}) are writt
 Rust (a) and (b) solve the same full assignment matrix as Stone Soup; only (c) changes the
 algorithm.
 
+\paragraph{Precision.}
+Everything is in double precision (float64): the scenario files, every Stone Soup and Rust
+implementation, and the saved tracks that are compared.
+
 \subsection{Bitwise reproduction}
 \label{sec:mtt:bitwise}
 
@@ -163,7 +164,7 @@ multiply--add (FMA) emulated exactly.
 All the matrix products in the Kalman update have inner dimension 2, or multiply by 0 and 1 only,
 so each entry needs at most one FMA decision.
 
-\begin{table}[ht]
+\begin{table}[H]
   \centering
   \small
   \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}
@@ -212,9 +213,8 @@ One scan is timed from detections in to confirmed tracks out.
 Stone Soup's \code{Detection} objects and Rust's arrays are built before timing starts.
 Each implementation runs the 30 scans once in a single process; statistics use scans 10--29
 (earlier scans are track start-up).
-Software and hardware: Stone Soup \code{main} at \code{b91d00e}, Python 3.12.16, NumPy 2.5.5, SciPy 1.18.1 (both with
-OpenBLAS 0.3.34), Rust 1.100.1 (\code{-C opt-level=3 -C target-cpu=native}),
-Intel Core i7-12700KF, Linux 6.8.
+Rust is built with \code{-C opt-level=3 -C target-cpu=native}; the software and hardware are
+listed in the Introduction.
 
 \section{Results}
 
@@ -223,7 +223,7 @@ average (about 1,015 targets alive) and a mean OSPA of 1.293 ($c = 10$, $p = 1$)
 The three Rust modes also agree bit for bit on five further scenario realisations, as does Rust
 (c) with Stone Soup (b).
 
-\begin{table}[ht]
+\begin{table}[H]
   \centering
   \begin{tabular}{llrrr}
     \toprule
@@ -243,7 +243,7 @@ The three Rust modes also agree bit for bit on five further scenario realisation
   \label{tab:mtt:results}
 \end{table}
 
-\begin{figure}[ht]
+\begin{figure}[H]
   \centering
   \begin{tikzpicture}
     \begin{axis}[
@@ -289,7 +289,7 @@ distances), \emph{assignment}, \emph{Kalman updates}, \emph{deletion} (the covar
 Stage times are recorded in the same runs as \cref{tab:mtt:results}; the timers wrap only a few
 calls per scan and one per Kalman update.
 
-\begin{table}[ht]
+\begin{table}[H]
   \centering
   \begin{tabular}{lrrrrrr}
     \toprule
@@ -303,7 +303,7 @@ calls per scan and one per Kalman update.
   \label{tab:mtt:stages:stonesoup}
 \end{table}
 
-\begin{table}[ht]
+\begin{table}[H]
   \centering
   \begin{tabular}{lrrrrrr}
     \toprule
@@ -318,29 +318,128 @@ calls per scan and one per Kalman update.
   \label{tab:mtt:stages:rust}
 \end{table}
 
-\paragraph{Stone Soup.}
-In (a), scoring is 99\% of the scan: about 2.05 million track--detection pairs at roughly
-\SI{9}{\micro\second} each.
-Most of that is building and scoring one hypothesis per pair (\SI{8.0}{\micro\second}); Kalman
-prediction and measurement prediction for each pair take most of the rest.
-The k-d tree removes nearly all of those pairs. In (b) the scan time goes on:
-\begin{itemize}
-  \item Kalman prediction, \SI{0.24}{s} per scan (about \SI{0.14}{ms} for each of about
-    \num{1700} tracks), the largest single cost;
-  \item measurement prediction, \SI{0.10}{s}, and building the hypotheses for the remaining
-    pairs, \SI{0.08}{s};
-  \item Kalman updates, \SI{45}{ms} (about \SI{49}{\micro\second} each);
-  \item the assignment, \SI{11}{ms}, of which SciPy's solver takes \SI{6}{ms}.
-\end{itemize}
-These figures come from a separate run with finer timers.
-
-\paragraph{Rust.}
-Filtering cuts the scoring time of (a) by a factor of 16, and the k-d tree is nearly as fast as
-the grid.
+Filtering cuts Rust's scoring time in (a) by a factor of 16, and the k-d tree is nearly as fast
+as the grid.
 Once candidates are filtered, the full assignment matrix (about \num{1000} rows by \num{2500}
 columns for the confirmed tracks) takes \SI{3.9}{ms} per scan.
 Solving the assignment per component reduces this to \SI{0.04}{ms}, which accounts for most of
-the difference between (b) and (c).
+the difference between Rust (b) and (c).
+
+\section{Profiling}
+\label{sec:mtt:profiling}
+
+Each Stone Soup experiment is profiled in two ways, both over the steady-state scans:
+\begin{itemize}
+  \item \emph{component timers}: exclusive timers around the predictor, the measurement
+    prediction, the hypothesiser, the k-d tree, the assignment solver, the updater and the
+    deleter. They add 3--15\% to the scan time, mostly to the components called most often;
+  \item \emph{cProfile}: Python's function-level profiler, which slows the code by a factor of 2
+    to 3. Its results are reported as shares of the profiled time.
+\end{itemize}
+Both, and the prediction-cache fix below, are in
+\filepath{src/multi_target_tracking/profile_stonesoup.py}.
+
+\subsection{(a) All pairs}
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Component & Time per scan & Calls per scan \\
+    \midrule
+    Hypothesiser: loop, distances and hypotheses & \SI{16.45}{s}  & \num{1712} \\
+    Kalman prediction (cached)                   & \SI{3.71}{s}   & \num{2051675} \\
+    Measurement prediction (cached)              & \SI{1.12}{s}   & \num{2049963} \\
+    Kalman updates                               & \SI{39}{ms}    & 917 \\
+    Assignment                                   & \SI{12}{ms}    & 2 \\
+    \quad of which SciPy's solver                & \SI{6}{ms}     & 2 \\
+    Deletion                                     & \SI{7}{ms}     & 2 \\
+    Other                                        & \SI{45}{ms}    & \\
+    \midrule
+    Total (with timers)                          & \SI{21.38}{s}  & \\
+    \bottomrule
+  \end{tabular}
+  \caption{Stone Soup (a): time per scan by component, with component timers (mean over scans
+    10--29). Without timers the scan takes \SI{18.6}{s}.}
+  \label{tab:mtt:profile:a}
+\end{table}
+
+\Cref{tab:mtt:profile:a} shows that almost all the time goes on the roughly 2.05 million
+track--detection pairs per scan.
+The hypothesiser predicts each track once; for every detection it then fetches the cached
+prediction and measurement prediction, computes the Mahalanobis distance and, if the detection
+is inside the gate, creates a hypothesis.
+cProfile shows where the time per pair goes:
+\begin{itemize}
+  \item 66\% of the profiled time is inside the Mahalanobis measure, but only 5\% is in the NumPy
+    kernel that evaluates the quadratic form. The inverse covariance is cached per track and costs
+    almost nothing.
+  \item The rest of the measure is overhead around two-element vectors: indexing and subtracting
+    Stone Soup's \code{StateVector} type, whose \code{\_\_array\_ufunc\_\_} and
+    \code{\_\_getitem\_\_} wrap every result (about a third of the total), and attribute access
+    through Stone Soup's property descriptors (about 13 per pair).
+  \item Fetching the cached prediction takes a further 17\%. Every lookup is a hit, but each still
+    costs 1--\SI{2}{\micro\second}.
+\end{itemize}
+None of this work depends on the detection being scored: computing the distances from one track
+to all detections in one array operation would remove the per-pair overhead.
+
+\subsection{(b) k-d tree filter}
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Component & Time per scan & Calls per scan \\
+    \midrule
+    Kalman prediction                            & \SI{244}{ms} & \num{5303} \\
+    Measurement prediction                       & \SI{99}{ms}  & \num{3591} \\
+    Hypothesiser: loop, distances and hypotheses & \SI{84}{ms}  & \num{1712} \\
+    k-d tree queries and associator loop         & \SI{39}{ms}  & 2 \\
+    Kalman updates                               & \SI{45}{ms}  & 917 \\
+    Assignment                                   & \SI{11}{ms}  & 2 \\
+    \quad of which SciPy's solver                & \SI{6}{ms}   & 2 \\
+    Deletion                                     & \SI{7}{ms}   & 2 \\
+    Building the k-d trees                       & \SI{0.5}{ms} & 2 \\
+    Other                                        & \SI{43}{ms}  & \\
+    \midrule
+    Total (with timers)                          & \SI{572}{ms} & \\
+    \bottomrule
+  \end{tabular}
+  \caption{Stone Soup (b): time per scan by component, with component timers (mean over scans
+    10--29). Without timers the scan takes \SI{557}{ms}.}
+  \label{tab:mtt:profile:b}
+\end{table}
+
+With the k-d tree, the per-pair costs of (a) almost disappear, and Kalman prediction becomes the
+largest cost (\cref{tab:mtt:profile:b}).
+\begin{itemize}
+  \item \emph{Every track is predicted twice.} The k-d tree associator predicts each track to
+    find its search region, then the hypothesiser predicts it again: \num{3423} predictions are
+    computed per scan for \num{1712} tracks. The second prediction should come from Stone Soup's
+    prediction cache, but misses for two reasons. The associator passes the timestamp by
+    position and the hypothesiser by keyword, which the cache treats as different calls; and the
+    cache holds only 128 entries, while the associator predicts every track before the
+    hypothesiser starts. Fixing both (a keyword call and a larger cache, applied at run time)
+    takes the scan from \SI{0.53}{s} to \SI{0.36}{s}, with bitwise-identical tracks. Either change
+    alone has no effect.
+  \item \emph{Each prediction costs about \SI{75}{\micro\second}.} cProfile attributes about
+    40\% of it to rebuilding the transition matrix (twice per prediction) and the process noise
+    covariance on every call, each a block diagonal of two constant-velocity blocks. Most of the
+    rest goes on creating the prediction object and on \code{StateVector} arithmetic.
+  \item \emph{Measurement prediction and hypotheses} (\SI{0.18}{s}) follow the same pattern:
+    a few small matrix operations per track, each wrapped in Stone Soup's array and state types.
+\end{itemize}
+
+\subsection{Remaining overhead}
+
+Even with the prediction cache fixed, Stone Soup (b) takes \SI{0.36}{s} per scan against
+\SI{4.3}{ms} for Rust (b) on the same computation.
+The remaining cost is spread over about \num{1700} predictions, as many measurement predictions,
+and \num{900} updates per scan, each a few microseconds of arithmetic inside tens of
+microseconds of object creation, array wrapping and attribute access.
+Closing this gap needs changes that act on all tracks at once (batched prediction, measurement
+prediction and distances) rather than faster per-track calls.
 
 \section{Conclusions}
 
@@ -354,6 +453,10 @@ the difference between (b) and (c).
     identical tracks. It is opt-in, and its radius must be chosen to contain the gate.
   \item With the filter, most of Stone Soup's time goes on per-track Kalman prediction and
     measurement prediction; building and solving the assignment is cheap.
+  \item Every track is predicted twice per scan with the k-d tree filter, because the prediction
+    cache misses. Fixing the cache cuts the scan time by a third with identical tracks.
+  \item The remaining overhead is per-track and per-pair object and array handling around small
+    matrix operations; removing it needs operations over all tracks at once.
   \item In Rust, the global assignment becomes the main cost after filtering. Splitting it into
     independent components is exact, and takes the Rust tracker from \SI{4.3}{ms} to
     \SI{0.26}{ms} per scan.

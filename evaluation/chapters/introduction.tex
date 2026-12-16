@@ -11,6 +11,22 @@ components. It compares each with optimised implementations of the same algorith
 languages and frameworks, such as Python with Numba, Python with JAX, C/C++ and Rust.
 
 Each chapter is a standalone comparison with the same structure: introduction, experiments,
-results and conclusions.
+results, profiling and conclusions.
 All implementations within a chapter read the same input data and are checked against each other,
 so each timing difference comes from how an algorithm is implemented, not from what it computes.
+The profiling section of each chapter breaks down where the time of each Stone Soup
+implementation goes, and which of those costs the algorithm does not require.
+
+\paragraph{Software and hardware.}
+Every chapter uses the same software and machine:
+\begin{itemize}
+  \item Stone Soup: the development version, the \code{main} branch of
+    \url{https://github.com/dstl/Stone-Soup} at commit
+    \code{b91d00e8518c27ee8daf6fc7607864e2b6d44e3a} (14 December 2026, version
+    \code{1.9.2.dev244});
+  \item Python 3.12.16, NumPy 2.5.5 and SciPy 1.18.1 (both with OpenBLAS 0.3.34), Numba 0.68.1,
+    JAX 0.12.1 (CPU only);
+  \item GCC 13.3 and Rust 1.100.1;
+  \item an Intel Core i7-12700KF running Linux 6.8.
+\end{itemize}
+All implementations are single-threaded.

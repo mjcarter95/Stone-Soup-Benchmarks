@@ -2,15 +2,313 @@
 \label{ch:pf1d}
 
 \section{Introduction}
-% TODO: bootstrap particle filter on a 1D linear Gaussian state space model; the Kalman filter
-% gives the exact log-likelihood.
+
+This chapter measures the cost of a bootstrap particle filter built from stock Stone Soup
+components, on the simplest model possible: one state dimension, a linear Gaussian transition and
+a direct, noisy measurement.
+For this model the Kalman filter gives the exact log-likelihood, which serves as a check on every
+implementation.
+
+With one dimension, all the work in a step is a handful of operations on vectors of \num{1024}
+particles.
+The comparison therefore shows the fixed cost of each implementation's machinery rather than the
+cost of the arithmetic.
+The same filter is written with NumPy, SciPy, Numba, JAX, C++ and Rust, and the compiled versions
+are built at several optimisation levels.
 
 \section{Experiments}
-% TODO: model (A = 0.9, Q = 1, R = 0.5, P0 = 1, T = 100, N = 1024), shared random numbers,
-% implementations (NumPy, SciPy, Numba, JAX, C++, Rust, Stone Soup), float32 / float64.
+
+\subsection{Model and filter}
+
+\begin{align*}
+  x_0 &\sim \mathcal{N}(0, P_0), \\
+  x_t &= A x_{t-1} + v_t, & v_t &\sim \mathcal{N}(0, Q), \\
+  y_t &= x_t + w_t,       & w_t &\sim \mathcal{N}(0, R),
+\end{align*}
+with $A = 0.9$, $Q = 1$, $R = 0.5$, $P_0 = 1$ and $T = 100$ steps.
+
+The filter has $N = 1024$ particles. At each step it
+\begin{enumerate}
+  \item propagates each particle through the transition, adding process noise;
+  \item weights each particle by the measurement likelihood and adds the step's contribution to
+    the log-likelihood estimate $\log \hat{Z}$;
+  \item resamples with systematic resampling.
+\end{enumerate}
+Each run returns $\log \hat{Z}$.
+
+\subsection{Shared random numbers}
+
+The measurements, the initial particles, the process noise and the resampling offsets are drawn
+once and saved to files that every implementation reads.
+The implementations therefore follow the same particle paths, up to floating-point rounding, and
+agreement of $\log \hat{Z}$ is the correctness check.
+The noise is stored in single precision and converted on load, so both working precisions use the
+same random numbers.
+
+Stone Soup is the exception: its predictor and resampler draw their own process noise and
+resampling offsets, and only the initial particles come from the files.
+Its $\log \hat{Z}$ is a different random realisation, checked against the Kalman value over many
+runs instead.
+
+\subsection{Implementations}
+
+\Cref{tab:pf1d:implementations} lists the implementations.
+All are single-threaded and run the same algorithm.
+Stone Soup uses stock components, one step at a time as a Stone Soup user would:
+\begin{itemize}\raggedright
+  \item prediction: \code{ParticlePredictor} with a
+    \code{LinearGaussianTimeInvariantTransitionModel};
+  \item update: \code{ParticleUpdater} with a \code{LinearGaussian} measurement model and a
+    \code{SystematicResampler};
+  \item a \code{SingleHypothesis} and a \code{Track}.
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \small
+  \renewcommand{\arraystretch}{1.15}
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.0cm}
+      >{\raggedright\arraybackslash}p{4.2cm} >{\raggedright\arraybackslash}X}
+    \toprule
+    Family & Variants & Description \\
+    \midrule
+    Stone Soup & stock; NumPy
+      & stock components (listed above). The NumPy variant replaces Stone Soup's three SciPy calls
+        on the hot path with NumPy equivalents at run time, without modifying Stone Soup \\
+    \addlinespace
+    NumPy & ---
+      & array operations over all particles \\
+    \addlinespace
+    SciPy & plain; frozen \code{norm}
+      & as NumPy, but with SciPy's \code{norm.logpdf} and \code{logsumexp} \\
+    \addlinespace
+    Numba & default; \code{fastmath}
+      & explicit loops compiled with \code{@njit} \\
+    \addlinespace
+    JAX & eager; \code{jit}
+      & on the CPU; the compiled variant uses \code{jit} and \code{lax.scan} \\
+    \addlinespace
+    C++ & \code{-O0} to \code{-O3}; \code{-O3} native; \code{-O3} native fast-math
+      & explicit loops; native means \code{-march=native} \\
+    \addlinespace
+    Rust & \code{opt-level} 0 to 3; native; native algebraic
+      & a direct port of the C++, using only the standard library; native means
+        \code{target-cpu=native}, and algebraic adds \code{algebraic\_*} floating-point
+        operations, Rust's closest stable equivalent of \code{-ffast-math} \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Implementations of the bootstrap particle filter. The SciPy calls replaced in the
+    Stone Soup NumPy variant are \code{logsumexp}, \code{multivariate\_normal.rvs} and
+    \code{multivariate\_normal.logpdf}.}
+  \label{tab:pf1d:implementations}
+\end{table}
+
+\subsection{Precision}
+
+Every implementation runs in single (float32) and in double (float64) precision, except Stone
+Soup, which always works in float64.
+SciPy's \code{norm.logpdf} also computes the weights in float64 in single-precision mode.
+
+\subsection{Timing}
+
+One run is timed from the initial particles to $\log \hat{Z}$.
+Each implementation is timed over 200 runs, after 10 warm-up runs (which also absorb the
+compilation time of Numba and JAX).
+The software and hardware are listed in the Introduction.
 
 \section{Results}
-% TODO: run-time table and figures from output/particle_filter_fresh/.
+
+\subsection{Agreement}
+
+The Kalman log-likelihood is $-161.799$.
+In float64, every implementation except Stone Soup gives the same $\log \hat{Z} = -162.115$.
+In float32 the values split into groups, because rounding changes some resampling decisions:
+\begin{itemize}
+  \item $-161.734$: NumPy, Numba, C++ \code{-O0} to \code{-O3}, and Rust without
+    \code{algebraic\_*};
+  \item $-161.867$: Numba \code{fastmath}, C++ with \code{-march=native} and Rust with
+    \code{algebraic\_*}. These allow fused multiply--adds, which GCC uses by default once
+    \code{-march=native} makes them available. Rust never fuses unless asked, so Rust with
+    \code{target-cpu=native} stays in the first group;
+  \item $-162.115$: SciPy, whose weights are always float64;
+  \item $-162.141$ and $-162.253$: JAX compiled and eager, which sum in a different order.
+\end{itemize}
+Over 200 runs with its own random numbers, Stone Soup's $\log \hat{Z}$ has mean $-161.893$ and
+standard deviation 0.398, consistent with the Kalman value.
+
+\subsection{Run time}
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{llrr}
+    \toprule
+    Family & Implementation & float32 & float64 \\
+    \midrule
+    Stone Soup & Stone Soup         & --- & \SI{51.7}{ms} \\
+               & Stone Soup (NumPy) & --- & \SI{26.5}{ms} \\
+    \addlinespace
+    Python & NumPy           & \SI{2.93}{ms} & \SI{3.22}{ms} \\
+           & SciPy           & \SI{12.2}{ms} & \SI{12.2}{ms} \\
+           & SciPy, frozen   & \SI{12.7}{ms} & \SI{12.8}{ms} \\
+           & Numba           & \SI{0.99}{ms} & \SI{1.13}{ms} \\
+           & Numba, fastmath & \SI{1.00}{ms} & \SI{1.08}{ms} \\
+    \addlinespace
+    JAX & eager      & \SI{65.3}{ms} & \SI{64.0}{ms} \\
+        & \code{jit} & \SI{0.94}{ms} & \SI{1.55}{ms} \\
+    \addlinespace
+    C++ & \code{-O0} & \SI{2.14}{ms} & \SI{2.25}{ms} \\
+        & \code{-O1} & \SI{0.99}{ms} & \SI{1.12}{ms} \\
+        & \code{-O2} & \SI{0.89}{ms} & \SI{1.00}{ms} \\
+        & \code{-O3} & \SI{0.86}{ms} & \SI{0.96}{ms} \\
+        & \code{-O3}, native            & \SI{0.85}{ms} & \SI{0.94}{ms} \\
+        & \code{-O3}, native, fast-math & \SI{0.78}{ms} & \SI{0.89}{ms} \\
+    \addlinespace
+    Rust & \code{opt-level=0} & \SI{4.37}{ms} & \SI{4.28}{ms} \\
+         & \code{opt-level=1} & \SI{1.03}{ms} & \SI{1.12}{ms} \\
+         & \code{opt-level=2} & \SI{0.96}{ms} & \SI{1.05}{ms} \\
+         & \code{opt-level=3} & \SI{0.97}{ms} & \SI{1.06}{ms} \\
+         & \code{opt-level=3}, native            & \SI{0.95}{ms} & \SI{1.02}{ms} \\
+         & \code{opt-level=3}, native, algebraic & \SI{0.91}{ms} & \SI{1.01}{ms} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Median wall time per filter run (200 runs; $N = 1024$, $T = 100$).
+    The interquartile range is within 6\% of the median for every implementation.}
+  \label{tab:pf1d:results}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        xbar, xmode=log, log origin=infty, width=0.7\textwidth, height=8cm,
+        xlabel={Median wall time per run, float64 (ms)},
+        symbolic y coords={jx,ss,ssn,sp,ru0,np,c0,jj,nb,ru3,c3,cf},
+        ytick=data, yticklabels={JAX eager,Stone Soup,Stone Soup (NumPy),SciPy,
+          Rust opt-level 0,NumPy,C++ -O0,JAX jit,Numba,Rust opt-level 3,C++ -O3,
+          C++ -O3 native fast-math},
+        y dir=reverse, bar width=7pt, xmin=0.3, xmax=400,
+        nodes near coords, nodes near coords align={horizontal},
+        every node near coord/.append style={font=\footnotesize, anchor=west, xshift=2pt},
+        point meta=explicit symbolic, enlarge y limits=0.06]
+      \addplot[fill=gray!50] coordinates {
+        (64.0,jx) [\SI{64.0}{ms}]
+        (51.7,ss) [\SI{51.7}{ms}]
+        (26.5,ssn) [\SI{26.5}{ms}]
+        (12.2,sp) [\SI{12.2}{ms}]
+        (4.28,ru0) [\SI{4.28}{ms}]
+        (3.22,np) [\SI{3.22}{ms}]
+        (2.25,c0) [\SI{2.25}{ms}]
+        (1.55,jj) [\SI{1.55}{ms}]
+        (1.13,nb) [\SI{1.13}{ms}]
+        (1.06,ru3) [\SI{1.06}{ms}]
+        (0.96,c3) [\SI{0.96}{ms}]
+        (0.89,cf) [\SI{0.89}{ms}]
+      };
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Median wall time per filter run in float64 (log scale), for a selection of the
+    implementations in \cref{tab:pf1d:results}.}
+  \label{fig:pf1d:times}
+\end{figure}
+
+\Cref{tab:pf1d:results,fig:pf1d:times} show the timings.
+Compared at the same precision (float64):
+\begin{itemize}
+  \item \emph{Stone Soup vs compiled code.} Stone Soup takes \SI{51.7}{ms} per run, 54 times
+    as long as C++ \code{-O3} and 46 times as long as Numba.
+  \item \emph{Stone Soup vs NumPy.} Plain NumPy is 16 times faster than Stone Soup, although both
+    use vectorised array operations over the particles.
+  \item \emph{Stone Soup's SciPy calls.} Replacing three SciPy calls with NumPy halves Stone
+    Soup's time, to \SI{26.5}{ms}. Likewise, the SciPy filter is four times slower than the
+    NumPy one.
+  \item \emph{Compiled code.} Numba, compiled JAX, C++ and Rust at \code{-O1} or above all take
+    about \SI{1}{ms}. Rust is about 10\% slower than C++ at \code{-O3}, and fast-math options gain
+    less than 10\%.
+  \item \emph{Unoptimised and eager code.} C++ \code{-O0} and Rust \code{opt-level=0} are two and
+    four times slower than their optimised builds. Eager JAX, which dispatches every operation
+    separately, is the slowest implementation.
+\end{itemize}
+
+\section{Profiling}
+\label{sec:pf1d:profiling}
+
+Stone Soup is profiled in two ways, over 50 runs after 5 warm-up runs:
+\begin{itemize}
+  \item \emph{component timers}: exclusive timers around the noise sampling, the transition
+    function, the likelihood, \code{logsumexp}, the resampler and the rest of the predictor and
+    updater. They add about 3\% to the run time;
+  \item \emph{cProfile}, which slows the code by a factor of about 1.8; its results are reported
+    as shares of the profiled time.
+\end{itemize}
+Both are in \filepath{src/particle_filter_1d/profile_stonesoup.py}.
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{lrr}
+    \toprule
+    Component & Stone Soup & Stone Soup (NumPy) \\
+    \midrule
+    Resampling                        & \SI{14.1}{ms} & \SI{12.6}{ms} \\
+    Process noise (\code{rvs})        & \SI{12.2}{ms} & \SI{2.3}{ms}  \\
+    Likelihood (\code{logpdf})        & \SI{9.9}{ms}  & \SI{4.6}{ms}  \\
+    Normalisation (\code{logsumexp})  & \SI{7.7}{ms}  & \SI{0.7}{ms}  \\
+    Rest of prediction                & \SI{5.3}{ms}  & \SI{4.2}{ms}  \\
+    Rest of update                    & \SI{3.0}{ms}  & \SI{2.5}{ms}  \\
+    Other (loop, hypotheses, track)   & \SI{1.1}{ms}  & \SI{0.9}{ms}  \\
+    \midrule
+    Total (with timers)               & \SI{53.3}{ms} & \SI{27.8}{ms} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Stone Soup time per filter run by component (100 steps), with component timers.
+    Rest of prediction includes the transition function.}
+  \label{tab:pf1d:stages}
+\end{table}
+
+Per step, Stone Soup spends about \SI{530}{\micro\second} where NumPy spends
+\SI{32}{\micro\second} (\cref{tab:pf1d:stages}).
+\begin{itemize}
+  \item \emph{SciPy calls.} \code{multivariate\_normal.rvs} eigendecomposes the covariance on
+    every call, and \code{logsumexp} and \code{multivariate\_normal.logpdf} check and convert
+    their inputs each time. Together they cost about \SI{300}{\micro\second} per step;
+    their NumPy equivalents cost about \SI{75}{\micro\second}.
+  \item \emph{Resampling} is the largest component in both variants, about
+    \SI{130}{\micro\second} per step. cProfile (NumPy variant) puts 42\% of the run inside the
+    resampler. About half of that is building the resampled \code{ParticleState} by indexing the
+    old one, which goes through Stone Soup's generic state construction. The stable
+    \code{argsort} of the weights, which the algorithm does not need, takes another 8\% of the
+    run, and \code{searchsorted} 3\%.
+  \item \emph{Object creation.} Each step builds four state objects (the prediction, the updated
+    state and two during resampling) and a hypothesis. State construction (\code{from\_state} and Stone Soup's
+    \code{Base.\_\_init\_\_}) accounts for about a third of the profiled time, including the
+    resampler's share.
+\end{itemize}
+
+\subsection{Remaining overhead}
+
+With NumPy in place of SciPy, Stone Soup takes \SI{26.5}{ms} against \SI{3.2}{ms} for plain
+NumPy on the same vectorised operations.
+The difference is resampling (sorting and generic state indexing) and building four state objects
+per step.
+Resampling without the sort and constructing the resampled state directly from arrays would
+remove most of it, without changing any interface.
 
 \section{Conclusions}
-% TODO
+
+\begin{itemize}
+  \item On a 1D model, a Stone Soup particle filter is about 50 times slower than compiled code
+    and 16 times slower than plain NumPy, at the same precision. The arithmetic is cheap, so this
+    is almost entirely overhead.
+  \item Half of Stone Soup's time comes from three SciPy calls. NumPy equivalents give the same
+    results and halve the run time, without changing any Stone Soup interface.
+  \item The remaining overhead is resampling (an unnecessary sort and generic state indexing) and
+    the state objects created at every step. Neither is required by the algorithm.
+  \item Any compiled implementation, whether Numba, compiled JAX, C++ or Rust, runs the filter in
+    about \SI{1}{ms}. Within that group, the choice of language and compiler flags matters little.
+  \item Because the state has one dimension, this model exposes fixed per-step costs. With more
+    particles or state dimensions the arithmetic grows and the relative overhead shrinks, so a
+    larger model is needed to measure the cost of Stone Soup's arithmetic itself.
+\end{itemize}
+
+\paragraph{Reproducing.}
+\filepath{src/run_particle_filter_1d} in the benchmark repository generates the data, builds and
+runs every implementation in both precisions, and plots the results.

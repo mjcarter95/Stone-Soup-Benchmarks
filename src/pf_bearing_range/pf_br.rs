@@ -14,8 +14,16 @@
 //              log(1/N) + loglik normalised by logsumexp; SystematicResampler: stable argsort
 //              of the log weights, log of the cumulative sum of exp(w - max), offsets
 //              log(u/N + j/N), searchsorted (side='left').
-//   optimised  the same prediction and likelihood; resampling on the unnormalised linear-scale
-//              CDF in particle order (no sort, no logs), with offsets (j + u) c_N / N.
+//   optimised  the same model, written for speed (same results up to rounding):
+//              - prediction and likelihood fused in one loop over flat slices that LLVM
+//                vectorises (AVX2: 4 particles at a time): no library calls, no bounds checks;
+//              - sin/cos of the turn angle by a Taylor series (|w dt| <= 0.75; otherwise a scalar
+//                fallback with the library functions), atan2 and exp by branch-free Cephes
+//                polynomials (errors <= 4.5e-16 absolute and 3.2e-16 relative);
+//              - 1/w computed once; the bearing residual taken directly as the angle between the
+//                particle's direction and the measured bearing (one atan2, no wrap);
+//              - resampling on the unnormalised linear-scale CDF in particle order (no sort, no
+//                logs), offsets (j + u) c_N / N; the same exponentials also give log Z.
 // log Z = sum_t [logsumexp(loglik_t) - log N] in both modes.
 // Output columns: time_s, logZ, predict_likelihood_s, resample_s (resample_s includes log Z and
 // the normalisation).
@@ -132,6 +140,92 @@ fn predict_loglik(k: &K, s: &mut [Vec<f64>; 5], i: usize, e: &[f64], zb: f64, zr
     -0.5 * (k.mvn_const + (a * a + b * b))
 }
 
+/// sin and cos for |x| <= 0.75 by Taylor series to x^21 (error <= 1.2e-16 there).
+#[inline(always)]
+fn sincos_small(x: f64) -> (f64, f64) {
+    const SC: [f64; 10] = [1.0 / 6.0, 1.0 / 120.0, 1.0 / 5040.0, 1.0 / 362880.0, 1.0 / 39916800.0,
+        1.0 / 6227020800.0, 1.0 / 1307674368000.0, 1.0 / 355687428096000.0,
+        1.0 / 121645100408832000.0, 1.0 / 51090942171709440000.0];
+    const CC: [f64; 10] = [0.5, 1.0 / 24.0, 1.0 / 720.0, 1.0 / 40320.0, 1.0 / 3628800.0,
+        1.0 / 479001600.0, 1.0 / 87178291200.0, 1.0 / 20922789888000.0,
+        1.0 / 6402373705728000.0, 1.0 / 2432902008176640000.0];
+    let x2 = x * x;
+    let (mut s, mut c) = (SC[9], CC[9]);
+    for k in (0..9).rev() { s = SC[k] - x2 * s; c = CC[k] - x2 * c; }
+    (x * (1.0 - x2 * s), 1.0 - x2 * c)
+}
+const SMALL_ANGLE: f64 = 0.75;
+
+/// atan2 without branches: Cephes atan (reduction at tan(pi/8)) and quadrant selects.
+#[inline(always)]
+fn atan2_bf(y: f64, x: f64) -> f64 {
+    const P: [f64; 5] = [-8.750608600031904122785e-1, -1.615753718733365076637e1,
+        -7.500855792314704667340e1, -1.228866684490136173410e2, -6.485021904942025371773e1];
+    const Q: [f64; 5] = [2.485846490142306297962e1, 1.650270098316988542046e2,
+        4.328810604912902668951e2, 4.853903996359136964868e2, 1.945506571482613964425e2];
+    let (ax, ay) = (x.abs(), y.abs());
+    let swap = ay > ax;
+    let (num, den) = if swap { (ax, ay) } else { (ay, ax) };
+    let t = num / den; // in [0, 1]
+    let big = t > 0.41421356237309504880; // tan(pi/8)
+    let z = if big { (t - 1.0) / (t + 1.0) } else { t };
+    let base = if big { std::f64::consts::FRAC_PI_4 } else { 0.0 };
+    let z2 = z * z;
+    let p = (((P[0] * z2 + P[1]) * z2 + P[2]) * z2 + P[3]) * z2 + P[4];
+    let q = ((((z2 + Q[0]) * z2 + Q[1]) * z2 + Q[2]) * z2 + Q[3]) * z2 + Q[4];
+    let mut r = base + (z + z * z2 * p / q);
+    if swap { r = std::f64::consts::FRAC_PI_2 - r; }
+    if x < 0.0 { r = std::f64::consts::PI - r; }
+    if y < 0.0 { -r } else { r }
+}
+
+/// exp(x) for x <= 0 (Cephes exp: x = k ln2 + r, Pade approximant on r, 2^k built from bits);
+/// 0 below -708.
+#[inline(always)]
+fn exp_bf(x: f64) -> f64 {
+    const P: [f64; 3] = [1.26177193074810590878e-4, 3.02994407707441961300e-2, 9.99999999999999999910e-1];
+    const Q: [f64; 4] = [3.00198505138664455042e-6, 2.52448340349684104192e-3, 2.27265548208155028766e-1, 2.0];
+    let xc = x.max(-708.0);
+    let k = (xc * std::f64::consts::LOG2_E).round();
+    let r = xc - k * 6.93145751953125e-1 - k * 1.42860682030941723212e-6;
+    let r2 = r * r;
+    let px = r * ((P[0] * r2 + P[1]) * r2 + P[2]);
+    let qx = ((Q[0] * r2 + Q[1]) * r2 + Q[2]) * r2 + Q[3];
+    let e = 1.0 + 2.0 * px / (qx - px);
+    let scale = f64::from_bits(((k as i64 + 1023) as u64) << 52);
+    if x < -708.0 { 0.0 } else { e * scale }
+}
+
+/// Optimised prediction + log-likelihood for all particles, fused in one loop. With SMALL (every
+/// |w dt| <= SMALL_ANGLE) the loop has no library calls and vectorises.
+#[inline(never)]
+fn predict_loglik_opt<const SMALL: bool>(k: &K, s: &mut [Vec<f64>; 5], e: &[f64], ll: &mut [f64],
+                                          cb: f64, sb: f64, zr: f64) {
+    let n = ll.len();
+    let [xs, vxs, ys, vys, ws] = s;
+    let (xs, vxs, ys, vys, ws) = (&mut xs[..n], &mut vxs[..n], &mut ys[..n], &mut vys[..n], &mut ws[..n]);
+    let e = &e[..5 * n];
+    for i in 0..n {
+        let (x, vx, y, vy, w) = (xs[i], vxs[i], ys[i], vys[i], ws[i]);
+        let da = w * k.dt;
+        let (sn, cs) = if SMALL { sincos_small(da) } else { da.sin_cos() };
+        let iw = 1.0 / w;
+        let (a, b) = (sn * iw, (1.0 - cs) * iw);
+        let ei = &e[5 * i..5 * i + 5];
+        let x1 = x + a * vx - b * vy + k.l00 * ei[0];
+        let y1 = y + b * vx + a * vy + k.l00 * ei[2];
+        let vx1 = vx * cs - vy * sn + (k.l10 * ei[0] + k.l11 * ei[1]);
+        let vy1 = vx * sn + vy * cs + (k.l10 * ei[2] + k.l11 * ei[3]);
+        xs[i] = x1; vxs[i] = vx1; ys[i] = y1; vys[i] = vy1; ws[i] = w + k.lw * ei[4];
+        let (dx, dy) = (x1 - k.sx, y1 - k.sy);
+        // Bearing residual zb - atan2(dy, dx), wrapped: the angle from (dx, dy) to (cos zb, sin zb).
+        let db = atan2_bf(dx * sb - dy * cb, dx * cb + dy * sb);
+        let dr = zr - (dx * dx + dy * dy).sqrt();
+        let (p, q) = (db * k.u0, dr * k.u1);
+        ll[i] = -0.5 * (k.mvn_const + (p * p + q * q));
+    }
+}
+
 fn logsumexp(v: &[f64]) -> f64 {
     let m = v.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
     m + v.iter().map(|&x| (x - m).exp()).sum::<f64>().ln()
@@ -153,10 +247,20 @@ fn pf(k: &K, z: &[f64], nz: &Noise, n: usize, matched: bool, stages: &mut [f64; 
         let (zb, zr) = (z[2 * t], z[2 * t + 1]);
         let e = &nz.eps[t * n * 5..(t + 1) * n * 5];
         let t0 = Instant::now();
-        for i in 0..n { ll[i] = predict_loglik(k, &mut s, i, &e[i * 5..i * 5 + 5], zb, zr); }
-        let t1 = Instant::now();
-        log_z += logsumexp(&ll) - log_n;
         if matched {
+            for i in 0..n { ll[i] = predict_loglik(k, &mut s, i, &e[i * 5..i * 5 + 5], zb, zr); }
+        } else {
+            let (sb, cb) = zb.sin_cos();
+            let wmax = s[4].iter().fold(0.0f64, |m, &w| m.max(w.abs()));
+            if wmax * k.dt.abs() <= SMALL_ANGLE {
+                predict_loglik_opt::<true>(k, &mut s, e, &mut ll, cb, sb, zr);
+            } else {
+                predict_loglik_opt::<false>(k, &mut s, e, &mut ll, cb, sb, zr);
+            }
+        }
+        let t1 = Instant::now();
+        if matched {
+            log_z += logsumexp(&ll) - log_n;
             // ParticleUpdater: w = log(1/N) + loglik, normalised by logsumexp.
             for i in 0..n { w[i] = log_w0 + ll[i]; }
             let lse = logsumexp(&w);
@@ -178,7 +282,9 @@ fn pf(k: &K, z: &[f64], nz: &Noise, n: usize, matched: bool, stages: &mut [f64; 
         } else {
             let m = ll.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
             let mut c = 0.0;
-            for i in 0..n { c += (ll[i] - m).exp(); cdf[i] = c; }
+            for i in 0..n { cdf[i] = exp_bf(ll[i] - m); }
+            for i in 0..n { c += cdf[i]; cdf[i] = c; }
+            log_z += c.ln() + m - log_n;
             let scale = c / n as f64;
             let mut j = 0usize;
             for i in 0..n {

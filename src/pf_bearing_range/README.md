@@ -24,7 +24,7 @@ particles.
 |---|---|
 | `stonesoup` | stock components: `ParticlePredictor` (`ConstantTurn`), `ParticleUpdater` (`CartesianToBearingRange`, `SystematicResampler`), `SingleHypothesis`, `Track`; draws its own random numbers |
 | `rust_matched` | Stone Soup's algorithm step for step, on the shared random numbers: the same turn formula and operation order, SciPy's whitened Gaussian log-density, weights normalised by logsumexp, and Stone Soup's resampler (stable sort of the log weights, log-CDF, `searchsorted`) |
-| `rust_optimised` | the same prediction and likelihood; resampling without the sort, on the unnormalised linear-scale CDF in particle order |
+| `rust_optimised` | the same model written for speed on one core: prediction and likelihood fused in one loop that LLVM vectorises (AVX2), with polynomial sin/cos/atan2/exp (Cephes/Taylor, ≤ 5·10⁻¹⁶ error; library sin/cos fallback if any \|ω Δt\| > 0.75), 1/ω once, and the bearing residual as one atan2 (no wrap); resampling without the sort, on the unnormalised linear-scale CDF in particle order |
 
 Both Rust modes are one file, `pf_br.rs` (plain `rustc`, no crates, `-C opt-level=3 -C target-cpu=native`).
 
@@ -69,14 +69,16 @@ Stone Soup main (dstl `b91d00e`), i7-12700KF, single thread. Median wall time pe
 
 | Particles | Stone Soup | Rust matched | Rust optimised | SS / matched | SS / optimised |
 |---:|---:|---:|---:|---:|---:|
-| 1,000   | 81.5 ms | 6.6 ms  | 3.65 ms | 12 | 22 |
-| 10,000  | 315 ms  | 68.7 ms | 36.6 ms | 5  | 9  |
-| 100,000 | 3.10 s  | 755 ms  | 373 ms  | 4  | 8  |
+| 1,000   | 81.5 ms | 6.6 ms  | 1.41 ms | 12 | 58 |
+| 10,000  | 315 ms  | 68.1 ms | 14.2 ms | 5  | 22 |
+| 100,000 | 3.10 s  | 750 ms  | 152 ms  | 4  | 20 |
 
 - Shared-noise check: Stone Soup and Rust matched agree on log Z to within 2e-13.
 - Independent runs: all three log Z distributions agree within about one standard error.
 - Stone Soup's time includes drawing its own process noise (about 12 ns per normal, 677 ms per
   run at 100,000 particles); Rust's does not. Excluding it, the ratios at 100,000 particles are
-  3.2 (matched) and 6.5 (optimised).
+  3.2 (matched) and 16 (optimised).
+- Rust per particle and step (100,000 particles): matched 25 ns prediction + likelihood, 50 ns
+  resampling; optimised 6.4 ns and 8.5 ns.
 - Stone Soup at 100,000 particles: resampling 41% (stable sort 19%), likelihood 23%, noise draw
   22%, transition function 10%.

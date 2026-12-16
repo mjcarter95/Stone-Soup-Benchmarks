@@ -1,14 +1,326 @@
-\chapter{Complex Particle Filter}
-\label{ch:pfcomplex}
+\chapter{Particle Filter: Manoeuvring Target, Bearing--Range}
+\label{ch:pfbr}
 
 \section{Introduction}
-% TODO
+
+This chapter measures a bootstrap particle filter built from stock Stone Soup components on a
+problem where a particle filter is the natural choice: a manoeuvring target observed by a sensor
+that measures bearing and range.
+Both the motion and the measurement are nonlinear, and every particle needs trigonometric
+functions at every step, so the arithmetic per particle is no longer negligible.
+
+Stone Soup is compared with two Rust implementations, for \num{1000}, \num{10000} and
+\num{100000} particles:
+\begin{enumerate}
+  \item[(a)] \emph{matched}: Stone Soup's algorithm step for step, including its resampler;
+  \item[(b)] \emph{optimised}: the same prediction and likelihood, with resampling that does not
+    sort the weights.
+\end{enumerate}
+Given the same random numbers, Rust (a) and Stone Soup follow the same particles
+(\cref{sec:pfbr:checks}).
+Varying the number of particles shows how much of Stone Soup's cost is a fixed overhead per step
+and how much grows with the arithmetic.
 
 \section{Experiments}
-% TODO
+
+\subsection{Scenario}
+
+The target moves in two dimensions under a constant-turn model with state
+$\mathbf{x} = [x, \dot{x}, y, \dot{y}, \omega]^\top$, where $\omega$ is the turn rate
+(Stone Soup's \code{ConstantTurn}).
+The trajectory is simulated from the filter's own model (\cref{tab:pfbr:scenario}); the target
+turns through about \ang{300} in 100 steps.
+The sensor is at the origin and measures bearing and range (Stone Soup's
+\code{CartesianToBearingRange}).
+
+\begin{table}[H]
+  \centering
+  \begin{tabularx}{\textwidth}{l>{\raggedright\arraybackslash}X}
+    \toprule
+    Parameter & Value \\
+    \midrule
+    Motion model & constant turn, $\Delta t = 1$; acceleration noise $q = 1$ per axis, turn-rate
+      noise $q_\omega = 2 \times 10^{-4}$ \\
+    Initial state & position $(-1500, 1000)$, velocity $(10, 0)$, turn rate 0 \\
+    Trajectory & speed 9--25, turn rate between $-0.08$ and $0.13$ per step, range 1.7--2.6\,km \\
+    Measurement & bearing and range from the origin; noise standard deviations 0.02\,rad
+      (\ang{1.15}) and 20 \\
+    Prior & normal about the true initial state, standard deviations
+      $[20, 2, 20, 2, 0.03]$ \\
+    Steps & 100, one measurement per step, no clutter or missed detections \\
+    \bottomrule
+  \end{tabularx}
+  \caption{Scenario parameters (units: metres, seconds, radians).}
+  \label{tab:pfbr:scenario}
+\end{table}
+
+\subsection{Filter}
+
+All implementations run a bootstrap particle filter in double precision (float64).
+At each step it propagates every particle through the constant-turn model and adds process
+noise, weights each particle by the measurement likelihood (with the bearing difference wrapped
+to $[-\pi, \pi)$), adds the step's contribution to the log-likelihood estimate $\log\hat{Z}$, and
+resamples with systematic resampling.
+
+\subsection{Implementations}
+
+\Cref{tab:pfbr:implementations} summarises how the implementations differ.
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}
+      >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X
+      >{\raggedright\arraybackslash}X}
+    \toprule
+    & Stone Soup & Rust (a) matched & Rust (b) optimised \\
+    \midrule
+    Components or code
+      & \code{ParticlePredictor}, \code{ParticleUpdater} with \code{SystematicResampler},
+        \code{SingleHypothesis}, \code{Track}
+      & one loop per step over the particles, then resampling
+      & as (a) \\
+    \addlinespace
+    Prediction and likelihood
+      & NumPy operations on the whole particle array, one operation at a time
+      & the same formulas and operation order, one particle at a time
+      & as (a) \\
+    \addlinespace
+    Resampling
+      & normalise the log weights, sort them, search the log of their cumulative sum
+      & as Stone Soup
+      & search the cumulative sum of the unnormalised weights, in particle order (no sort,
+        no logarithms) \\
+    \addlinespace
+    Random numbers
+      & drawn by Stone Soup during the run
+      & read from files
+      & read from files \\
+    \bottomrule
+  \end{tabularx}
+  \caption{The three implementations. The Rust implementations are one single-threaded source
+    file, using only the standard library, built with \code{-C opt-level=3 -C target-cpu=native}.}
+  \label{tab:pfbr:implementations}
+\end{table}
+
+\subsection{Checks}
+\label{sec:pfbr:checks}
+
+The initial particles, the process noise and the resampling offsets are drawn once, for up to
+\num{100000} particles, and saved to files that both Rust implementations read.
+Two checks follow:
+\begin{itemize}
+  \item \emph{Shared random numbers.} For one run per particle count, Stone Soup is given the same
+    random numbers at run time: the transition model's noise draw returns the shared process noise,
+    and the resampler's uniform draw returns the shared offset. Stone Soup and Rust (a) should then
+    follow the same particles, and their $\log\hat{Z}$ should agree to rounding.
+  \item \emph{Independent random numbers.} Rust (b) selects different particles when it
+    resamples, and timed Stone Soup runs draw their own random numbers, so these are compared by
+    the distribution of $\log\hat{Z}$ over many runs. For this, the Rust implementations draw fresh
+    random numbers before each run.
+\end{itemize}
+
+\subsection{Timing}
+
+One run is timed from the initial particles to $\log\hat{Z}$.
+Each implementation is timed over 50, 20 and 5 runs for \num{1000}, \num{10000} and
+\num{100000} particles, after 2 warm-up runs.
+Stone Soup draws its random numbers inside the timed run, while Rust reads them from memory; the
+cost of drawing them is measured separately (\cref{sec:pfbr:random}).
+The software and hardware are listed in the Introduction.
 
 \section{Results}
-% TODO
+
+\subsection{Agreement}
+
+With the shared random numbers, Stone Soup and Rust (a) give the same $\log\hat{Z}$ to within
+\num{2e-13} for every particle count ($-240.5037$, $-228.6710$ and $-227.6658$ for \num{1000},
+\num{10000} and \num{100000} particles): the two follow the same particles, and differ only by
+rounding.
+
+With independent random numbers, the three implementations give consistent distributions of
+$\log\hat{Z}$ (\cref{tab:pfbr:stats}); every difference in means is within about one standard
+error.
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{rccc}
+    \toprule
+    Particles & Stone Soup & Rust (a) matched & Rust (b) optimised \\
+    \midrule
+    \num{1000}   & $-232.8 \pm 6.2$ (50)  & $-233.6 \pm 7.9$ (200) & $-233.0 \pm 7.3$ (200) \\
+    \num{10000}  & $-228.1 \pm 0.9$ (20)  & $-228.3 \pm 0.8$ (100) & $-228.3 \pm 0.8$ (100) \\
+    \num{100000} & $-228.0 \pm 0.4$ (5)   & $-228.0 \pm 0.2$ (20)  & $-227.9 \pm 0.3$ (20) \\
+    \bottomrule
+  \end{tabular}
+  \caption{$\log\hat{Z}$ over runs with independent random numbers: mean $\pm$ standard
+    deviation (number of runs).}
+  \label{tab:pfbr:stats}
+\end{table}
+
+\subsection{Run time}
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{rrrrrr}
+    \toprule
+    Particles & Stone Soup & Rust (a) & Rust (b) & Stone Soup / (a) & Stone Soup / (b) \\
+    \midrule
+    \num{1000}   & \SI{81.5}{ms}  & \SI{6.6}{ms}   & \SI{3.65}{ms} & 12 & 22 \\
+    \num{10000}  & \SI{315}{ms}   & \SI{68.7}{ms}  & \SI{36.6}{ms} & 5  & 9  \\
+    \num{100000} & \SI{3.10}{s}   & \SI{755}{ms}   & \SI{373}{ms}  & 4  & 8  \\
+    \bottomrule
+  \end{tabular}
+  \caption{Median wall time per filter run (100 steps). The interquartile range is within 2\% of
+    the median for every entry.}
+  \label{tab:pfbr:results}
+\end{table}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}
+    \begin{loglogaxis}[
+        width=0.7\textwidth, height=6.5cm,
+        xlabel={Particles}, ylabel={Median wall time per run (ms)},
+        xtick={1000,10000,100000}, legend pos=north west, legend cell align=left,
+        grid=major, grid style={gray!25}]
+      \addplot[mark=*, thick] coordinates {(1000,81.5) (10000,315) (100000,3096)};
+      \addlegendentry{Stone Soup}
+      \addplot[mark=square*, thick, dashed] coordinates {(1000,6.61) (10000,68.7) (100000,755)};
+      \addlegendentry{Rust (a) matched}
+      \addplot[mark=triangle*, thick, dotted] coordinates {(1000,3.65) (10000,36.6) (100000,373)};
+      \addlegendentry{Rust (b) optimised}
+    \end{loglogaxis}
+  \end{tikzpicture}
+  \caption{Median wall time per filter run against the number of particles.}
+  \label{fig:pfbr:times}
+\end{figure}
+
+\Cref{tab:pfbr:results,fig:pfbr:times} show the timings.
+\begin{itemize}
+  \item \emph{The gap narrows as the particles increase.} Stone Soup is 12 times slower than
+    Rust (a) with \num{1000} particles, but only 4 times slower with \num{100000}. Its time grows
+    by a factor of 38 over a hundredfold increase in particles, while Rust's grows in proportion.
+    With few particles, Stone Soup's time is dominated by a fixed cost per step; with many, by
+    the arithmetic on the particle arrays.
+  \item \emph{Resampling without the sort} halves Rust's run time at every particle count, so
+    Rust (b) is 8 to 22 times faster than Stone Soup.
+  \item \emph{Per particle and step}, with \num{100000} particles, Stone Soup takes about
+    \SI{310}{ns}, Rust (a) \SI{75}{ns} and Rust (b) \SI{37}{ns}.
+\end{itemize}
+
+\subsection{Time by stage in Rust}
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{rrrrr}
+    \toprule
+    & \multicolumn{2}{c}{Rust (a) matched} & \multicolumn{2}{c}{Rust (b) optimised} \\
+    \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+    Particles & Prediction, likelihood & Resampling & Prediction, likelihood & Resampling \\
+    \midrule
+    \num{1000}   & \SI{2.50}{ms} & \SI{4.25}{ms} & \SI{2.42}{ms} & \SI{1.21}{ms} \\
+    \num{10000}  & \SI{24.7}{ms} & \SI{44.2}{ms} & \SI{24.2}{ms} & \SI{12.2}{ms} \\
+    \num{100000} & \SI{247}{ms}  & \SI{506}{ms}  & \SI{243}{ms}  & \SI{126}{ms}  \\
+    \bottomrule
+  \end{tabular}
+  \caption{Rust time per filter run by stage (mean). Resampling includes the normalisation and
+    the $\log\hat{Z}$ update.}
+  \label{tab:pfbr:rust:stages}
+\end{table}
+
+Prediction and likelihood cost about \SI{24}{ns} per particle and step in both Rust
+implementations, mostly in the sine, cosine, arctangent and square root
+(\cref{tab:pfbr:rust:stages}).
+Stone Soup's resampling, reproduced in Rust (a), costs about \SI{50}{ns} per particle and step:
+the sort of the weights and two logarithms per particle. Without them, Rust (b) resamples in
+\SI{12}{ns}.
+
+\subsection{Random numbers}
+\label{sec:pfbr:random}
+
+Rust reads the process noise from memory, while Stone Soup draws it inside the timed run with
+SciPy's \code{multivariate\_normal.rvs}.
+Drawing the noise costs Stone Soup about \SI{12}{ns} per normal variate (\SI{677}{ms} per run
+with \num{100000} particles; \cref{tab:pfbr:profile}).
+For comparison, NumPy draws standard normals at 7 to \SI{10}{ns} each, and the simple Box--Muller
+generator used for the Rust statistical check at \SI{15}{ns}.
+Excluding the noise draw from Stone Soup's time, the ratios in \cref{tab:pfbr:results} become
+9, 3.4 and 3.2 for Rust (a), and 16, 6.4 and 6.5 for Rust (b).
+
+\section{Profiling}
+\label{sec:pfbr:profiling}
+
+Stone Soup is profiled as in \cref{ch:pf1d}, with component timers and with cProfile, using
+\filepath{src/pf_bearing_range/profile_stonesoup.py}.
+
+\begin{table}[H]
+  \centering
+  \begin{tabular}{lrrr}
+    \toprule
+    Component & \num{1000} & \num{10000} & \num{100000} \\
+    \midrule
+    Process noise (\code{rvs})        & \SI{21.6}{ms} & \SI{81.8}{ms}  & \SI{677}{ms}  \\
+    Likelihood (\code{logpdf})        & \SI{20.1}{ms} & \SI{80.2}{ms}  & \SI{709}{ms}  \\
+    Resampling                        & \SI{16.0}{ms} & \SI{101.7}{ms} & \SI{1265}{ms} \\
+    Transition function               & \SI{8.7}{ms}  & \SI{28.3}{ms}  & \SI{325}{ms}  \\
+    Normalisation (\code{logsumexp})  & \SI{8.2}{ms}  & \SI{15.6}{ms}  & \SI{92}{ms}   \\
+    Rest of prediction and update     & \SI{7.5}{ms}  & \SI{9.7}{ms}   & \SI{21}{ms}   \\
+    Other (loop, hypotheses, track)   & \SI{1.2}{ms}  & \SI{1.4}{ms}   & \SI{4}{ms}    \\
+    \midrule
+    Total (with timers)               & \SI{83.4}{ms} & \SI{318.7}{ms} & \SI{3093}{ms} \\
+    \bottomrule
+  \end{tabular}
+  \caption{Stone Soup time per filter run by component, for each number of particles.}
+  \label{tab:pfbr:profile}
+\end{table}
+
+\begin{itemize}
+  \item \emph{Fixed cost per step.} With \num{1000} particles a step takes about
+    \SI{830}{\micro\second}, of which the arithmetic is a small part: the noise draw and the
+    likelihood each cost about \SI{200}{\micro\second} per step, mostly SciPy's argument checking
+    and, for the noise, an eigendecomposition of the process noise covariance at every step.
+  \item \emph{Resampling} grows fastest and is 41\% of the run with \num{100000} particles.
+    cProfile attributes 19\% of the run to the stable sort of the weights and 6\% to the search
+    of the cumulative distribution; the rest goes on the logarithm of the cumulative sum and on
+    building the resampled state.
+  \item \emph{Array arithmetic.} The transition function and likelihood evaluate each formula as a
+    separate NumPy operation on the whole particle array, with a temporary array for every
+    intermediate result, and build new arrays for the predicted state, the coordinates relative to
+    the sensor and the predicted measurement. Rust computes each particle's prediction and
+    likelihood in one pass, without temporaries.
+\end{itemize}
+
+\subsection{Remaining overhead}
+
+With many particles, Stone Soup's overhead per step is small and its cost is NumPy's: one pass
+over memory per operation, plus a sort and extra copies.
+Excluding the noise draw, it is about three times slower than Rust (a) and six times slower than
+Rust (b).
+Two changes that keep Stone Soup's interfaces would close part of that gap: resampling without
+the sort (about a fifth of the run), and drawing the process noise from a cached Cholesky factor
+instead of SciPy's \code{multivariate\_normal.rvs}.
+The rest is the cost of evaluating the model one NumPy operation at a time, which only compiled
+code avoids.
 
 \section{Conclusions}
-% TODO
+
+\begin{itemize}
+  \item On a nonlinear problem with many particles, Stone Soup is within a factor of 4 of Rust
+    that runs the same algorithm, and within a factor of 8 of Rust that resamples without
+    sorting. Excluding the noise draw, these factors are about 3 and 6.5.
+  \item With few particles, Stone Soup's fixed cost per step dominates, as in the 1D chapter: it is
+    12 to 22 times slower with \num{1000} particles.
+  \item Given the same random numbers, Rust (a) follows Stone Soup's particles exactly
+    ($\log\hat{Z}$ agrees to \num{2e-13}), so a faster implementation can be checked against Stone
+    Soup directly.
+  \item Stone Soup's resampler sorts the weights, which the algorithm does not need. In Rust,
+    removing the sort halves the run time; in Stone Soup it would save about a fifth.
+  \item Drawing process noise through SciPy costs a fifth of Stone Soup's run time, because the
+    covariance is decomposed again at every step.
+\end{itemize}
+
+\paragraph{Reproducing.}
+\filepath{src/run_pf_bearing_range} in the benchmark repository generates the scenario, builds and
+runs the Rust implementations, runs Stone Soup with and without the shared random numbers, and
+prints both checks.

@@ -8,6 +8,9 @@ and writes everything it produces to `output/<comparison>/` (gitignored).
 |---|---|---|---|
 | Kalman filter: multi-target tracking | [`src/kf_mtt/`](src/kf_mtt/README.md) | `src/run_kf_mtt` | GNN tracker on a ~1,000-target scenario; experiments (a) all pairs, (b) k-d tree filter (Stone Soup and Rust each), (c) optimised (Rust); all bitwise identical |
 | Particle filter: 1D linear Gaussian | [`src/pf_1d/`](src/pf_1d/README.md) | `src/run_pf_1d` | one bootstrap PF on a 1D linear Gaussian model: NumPy, SciPy, Numba, JAX, C++, Rust, Stone Soup |
+| Particle filter: bearing-range | [`src/pf_bearing_range/`](src/pf_bearing_range/README.md) | `src/run_pf_bearing_range` | bootstrap PF on a manoeuvring target with a bearing-range sensor, N = 10³–10⁵: Stone Soup vs Rust (matched to Stone Soup, and optimised) |
+
+The comparisons throughout this repository are written with the help of Claude.
 
 ## Setup
 

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Bearing-range particle filter comparison: Stone Soup vs Rust (matched, optimised), N = 1e3..1e5.
+# Sources in src/pf_bearing_range/; writes output/pf_bearing_range/{data,build,results}.
+# Python env: ./env (override with PY=...). Rust: rustc on PATH or ~/.cargo/bin/rustc (RUSTC=...).
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+cd "$ROOT/src/pf_bearing_range"
+OUT=$ROOT/output/pf_bearing_range
+PY=${PY:-$ROOT/env/bin/python}
+RUSTC=${RUSTC:-$(command -v rustc || echo "$HOME/.cargo/bin/rustc")}
+export PYTHONNOUSERSITE=1
+mkdir -p "$OUT/build"
+rm -rf "$OUT/results"
+$PY generate.py
+"$RUSTC" --edition 2021 -C opt-level=3 -C target-cpu=native -o "$OUT/build/pf_br" pf_br.rs
+# Timed runs on the shared random numbers: N, timed runs (after 2 warm-up runs).
+for spec in "1000 50" "10000 20" "100000 5"; do
+    set -- $spec
+    for mode in matched optimised; do "$OUT/build/pf_br" "$OUT/data" "$OUT/results" $mode $1 $2 2; done
+done
+# Statistical check: log Z over runs with independent random numbers.
+for spec in "1000 200" "10000 100" "100000 20"; do
+    set -- $spec
+    for mode in matched optimised; do "$OUT/build/pf_br" "$OUT/data" "$OUT/results" $mode $1 $2 0 fresh; done
+done
+$PY pf_stonesoup.py            # timed runs (Stone Soup's own random numbers)
+$PY pf_stonesoup.py --check    # one run per N on the shared random numbers
+$PY summary.py

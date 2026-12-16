@@ -27,10 +27,12 @@ N = 1024
 REPS = 200
 WARMUP = 10
 
-# Sources live in src/; data, results and figures go in the project root.
-ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
-FIGURES = ROOT / "figures"
+# Sources live in src/particle_filter_fresh/; data, results and figures go in
+# output/particle_filter_fresh/ under the project root.
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / "output" / "particle_filter_fresh"
+DATA = OUT / "data"
+FIGURES = OUT / "figures"
 # Working precision of every implementation: PF_DTYPE=float32 (default) or float64.
 # The shared noise is always stored as float32 and upcast on load, so both precisions
 # consume the same random numbers.
@@ -38,7 +40,7 @@ DTYPE_NAME = os.environ.get("PF_DTYPE", "float32")
 assert DTYPE_NAME in ("float32", "float64"), DTYPE_NAME
 DTYPE = np.dtype(DTYPE_NAME)
 SUFFIX = "" if DTYPE_NAME == "float32" else "_f64"
-RESULTS = ROOT / f"results{SUFFIX}"
+RESULTS = OUT / f"results{SUFFIX}"
 
 
 def load_shared():

@@ -29,8 +29,14 @@ RUNS = [
     ("cpp_O3", "C++\n-O3", "C++"),
     ("cpp_O3_native", "C++\n-O3\nnative", "C++"),
     ("cpp_O3_native_fastmath", "C++\n-O3 native\nfast-math", "C++"),
+    ("rust_O0", "Rust\nopt 0", "Rust"),
+    ("rust_O1", "Rust\nopt 1", "Rust"),
+    ("rust_O2", "Rust\nopt 2", "Rust"),
+    ("rust_O3", "Rust\nopt 3", "Rust"),
+    ("rust_O3_native", "Rust\nopt 3\nnative", "Rust"),
+    ("rust_O3_native_fast", "Rust\nopt 3 native\nalgebraic", "Rust"),
 ]
-COLORS = {"Python": "#2a78d6", "Stone Soup": "#8a5cc2", "JAX": "#eb6834", "C++": "#1baf7a"}
+COLORS = {"Python": "#2a78d6", "Stone Soup": "#8a5cc2", "JAX": "#eb6834", "C++": "#1baf7a", "Rust": "#c2447a"}
 SURFACE, INK, INK2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e4e3df"
 
 runs = [r for r in RUNS if (RESULTS / f"{r[0]}.csv").exists()]
@@ -71,7 +77,7 @@ def finish(fig, ax, title, path):
     fig.savefig(FIGURES / path, dpi=150, facecolor=SURFACE)
 
 
-fig1, ax1 = plt.subplots(figsize=(13, 5), facecolor=SURFACE)
+fig1, ax1 = plt.subplots(figsize=(17, 5), facecolor=SURFACE)
 
 # Absolute, log10 scale
 style(ax1)
@@ -88,7 +94,7 @@ ax1.legend(handles=handles, frameon=False, loc="upper right", labelcolor=INK)
 finish(fig1, ax1, "Particle filter runtime (median labelled)", f"pf_runtime_absolute{SUFFIX}.png")
 
 # Relative to own median
-fig2, ax2 = plt.subplots(figsize=(13, 5), facecolor=SURFACE)
+fig2, ax2 = plt.subplots(figsize=(17, 5), facecolor=SURFACE)
 style(ax2)
 rel = [100 * (t / np.median(t) - 1) for t in times_ms]
 violins(ax2, rel)

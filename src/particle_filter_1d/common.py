@@ -27,10 +27,10 @@ N = 1024
 REPS = 200
 WARMUP = 10
 
-# Sources live in src/particle_filter_fresh/; data, results and figures go in
-# output/particle_filter_fresh/ under the project root.
+# Sources live in src/particle_filter_1d/; data, results and figures go in
+# output/particle_filter_1d/ under the project root.
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "output" / "particle_filter_fresh"
+OUT = ROOT / "output" / "particle_filter_1d"
 DATA = OUT / "data"
 FIGURES = OUT / "figures"
 # Working precision of every implementation: PF_DTYPE=float32 (default) or float64.

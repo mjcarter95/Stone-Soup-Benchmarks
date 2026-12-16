@@ -1,5 +1,5 @@
 // Rust bootstrap particle filter (CPU, single thread), a direct port of pf.cpp.
-// Plain rustc, no crates. Build flags (see src/run_particle_filter_fresh):
+// Plain rustc, no crates. Build flags (see src/run_particle_filter_1d):
 //   -C opt-level=0..3, -C target-cpu=native
 //   --cfg f64   working precision float64 (default float32)
 //   --cfg fast  arithmetic via f32/f64::algebraic_* (Rust's closest stable analogue of

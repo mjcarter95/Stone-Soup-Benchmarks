@@ -1,4 +1,4 @@
-# Particle filter (fresh) comparison
+# Particle filter (1D) comparison
 
 Wall-time comparison of the same bootstrap particle filter written in several ways:
 NumPy, SciPy, Numba, JAX, C++ and Rust at different optimisation levels, and Stone Soup.
@@ -54,15 +54,27 @@ Exceptions:
   Its log Z is therefore a different random realisation.
   It is checked against the Kalman value over many runs instead.
 
+## Profiling
+
+`profile_stonesoup.py` profiles the Stone Soup filter over 50 runs (run from this directory):
+
+```
+../../env/bin/python profile_stonesoup.py --variant stonesoup --mode components   # time per component
+../../env/bin/python profile_stonesoup.py --variant numpy --mode cprofile         # top functions (cProfile)
+```
+
+- `--variant numpy` swaps the three SciPy calls for NumPy, as `stonesoup_numpy` does.
+- Output also goes to `output/particle_filter_1d/profile/<variant>_<mode>.txt`.
+
 ## Running
 
 ```
-src/run_particle_filter_fresh                    # both precisions
-DTYPES=float64 src/run_particle_filter_fresh     # one precision only
-PY=/path/to/python src/run_particle_filter_fresh # use a different Python
+src/run_particle_filter_1d                    # both precisions
+DTYPES=float64 src/run_particle_filter_1d     # one precision only
+PY=/path/to/python src/run_particle_filter_1d # use a different Python
 ```
 
-This writes, under `output/particle_filter_fresh/`:
+This writes, under `output/particle_filter_1d/`:
 
 | Path | Contents |
 |---|---|

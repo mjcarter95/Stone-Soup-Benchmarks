@@ -6,7 +6,7 @@ and writes everything it produces to `output/<comparison>/` (gitignored).
 
 | Comparison | Sources | Run | What is compared |
 |---|---|---|---|
-| Particle filter (fresh) | [`src/particle_filter_fresh/`](src/particle_filter_fresh/README.md) | `src/run_particle_filter_fresh` | one bootstrap PF on a 1D linear Gaussian model: NumPy, SciPy, Numba, JAX, C++, Rust, Stone Soup |
+| Particle filter (1D) | [`src/particle_filter_1d/`](src/particle_filter_1d/README.md) | `src/run_particle_filter_1d` | one bootstrap PF on a 1D linear Gaussian model: NumPy, SciPy, Numba, JAX, C++, Rust, Stone Soup |
 | Multi-target tracking | [`src/multi_target_tracking/`](src/multi_target_tracking/README.md) | `src/run_multi_target_tracking` | GNN tracker on a ~1,000-target scenario; experiments (a) all pairs, (b) k-d tree filter (Stone Soup and Rust each), (c) optimised (Rust); all bitwise identical |
 
 ## Setup
@@ -28,4 +28,4 @@ Its Rust variants need a recent stable `rustc` with the `algebraic_*` float ops 
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --no-modify-path
 ```
 
-`src/run_particle_filter_fresh` uses `rustc` from `PATH`, otherwise `~/.cargo/bin/rustc`; set `RUSTC=...` to override.
+`src/run_particle_filter_1d` uses `rustc` from `PATH`, otherwise `~/.cargo/bin/rustc`; set `RUSTC=...` to override.

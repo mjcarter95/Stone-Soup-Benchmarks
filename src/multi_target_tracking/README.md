@@ -133,7 +133,24 @@ Mean time per scan by stage, scans 10–29 (columns of `<name>_scans.csv`; `comp
 
 - Scoring = Kalman prediction, candidate search and Mahalanobis distances; other = scan time minus the stages (starting tentative tracks, bookkeeping).
 - Stone Soup (b), finer timers in a separate run: Kalman prediction 0.24 s (≈ 0.14 ms per track, ~1,700 tracks), measurement prediction 0.10 s, hypotheses 0.08 s, updates 45 ms (≈ 49 µs each), assignment 11 ms (SciPy solver 6 ms).
+- Stone Soup (b) predicts every track twice per scan: `DetectionKDTreeGNN2D` calls `predict(track, timestamp)` positionally, the hypothesiser by keyword, and the 128-entry prediction cache is evicted in between. A keyword call plus a larger cache (`profile_stonesoup.py --cache-fix`) gives 0.53 → 0.36 s/scan, tracks bitwise identical.
 - Rust (a)/(b): the full assignment matrix dominates once candidates are filtered; (c)'s per-component assignment removes it.
+
+## Profiling
+
+`profile_stonesoup.py` profiles the Stone Soup tracker over scans 10–29 (run from this directory):
+
+```
+../../env/bin/python profile_stonesoup.py --experiment kdtree --mode components   # time and calls per component
+../../env/bin/python profile_stonesoup.py --experiment kdtree --mode cprofile     # top functions (cProfile)
+../../env/bin/python profile_stonesoup.py --experiment kdtree --mode plain --cache-fix
+```
+
+- `--mode`: `plain` (no instrumentation), `components` (exclusive timers per component) or `cprofile`. Each slows the code differently, so run them separately.
+- `--cache-fix`: applies the prediction-cache fix at run time and checks the tracks against `rust_<experiment>`.
+- Every mode prints the Kalman predictions actually computed per scan (3,423 stock, 1,712 with the fix, for (b)).
+- cProfile of `all_pairs` defaults to scans 10–11 (about 50 s per scan profiled).
+- Output also goes to `output/multi_target_tracking/profile/stonesoup_<experiment>[_cachefix]_<mode>.txt`.
 
 ## Running
 
